@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import os,shutil,json,html,hashlib
 from pathlib import Path
+from hdr_manifest import validate
 from common import ROOT,settings,secret,environment,dotnet,run
 os.umask(0o077)
 def main():
@@ -17,6 +18,12 @@ def main():
   run([dotnet(),'build',ROOT/project,'-c','Release','-o',out,'--disable-build-servers','-p:RestoreConfigFile='+str(ROOT/'config/NuGet.offline.config')],env,'build-'+name+'.log')
   for p in out.iterdir():
    if p.suffix=='.dll' or p.name.endswith(('.deps.json','.runtimeconfig.json')):shutil.copy2(p,payload/p.name)
+ manifest=ROOT/'.local/hdr-separated-lut/profile.json'
+ if manifest.exists():
+  validate(json.loads(manifest.read_text()))
+  raw=manifest.parent/'lut_lin_tables.3d'
+  if hashlib.sha256(raw.read_bytes()).hexdigest()!=json.loads(manifest.read_text())['raw_sha256']:raise ValueError('HDR table hash differs from manifest')
+  shutil.copy2(manifest,payload/'hdr-tables.json')
  for source,target in [('LICENSE','LICENSE'),('licenses/VETRO-LICENSE','VETRO-LICENSE'),('licenses/ROOT-UNLICENSE','ROOT-UNLICENSE')]:shutil.copy2(ROOT/source,stage/'helper'/target)
  shutil.copy2(ROOT/'LICENSE',stage/'ui/LICENSE')
  (stage/'helper/service/control-token.txt').write_text(secret('control-token.txt'))

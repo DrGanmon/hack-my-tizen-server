@@ -35,7 +35,7 @@ http.createServer(async function(req,res){
    if(req.method==='POST'&&req.url==='/capture/stop'){reply(res,200,await capture.stop());return;}
    if(req.method==='POST'&&(req.url==='/capture/server'||req.url==='/capture/hdr'||req.url==='/capture/hdr-auto')){
     var input='';for await(var chunk of req){input+=chunk;if(input.length>2048){reply(res,413,{error:'Too large'});return;}}
-    reply(res,200,await (req.url==='/capture/hdr-auto'?capture.hdrAutomatic(JSON.parse(input).enabled):req.url==='/capture/hdr'?capture.hdr(JSON.parse(input).enabled):capture.server(JSON.parse(input).url)));return;
+    reply(res,200,await (req.url==='/capture/hdr-auto'?capture.hdrAutomatic(JSON.parse(input).enabled):req.url==='/capture/hdr'?capture.hdr(JSON.parse(input).enabled,JSON.parse(input).profile):capture.server(JSON.parse(input).url)));return;
    }
    reply(res,404,{error:'Not found'});
   }catch(e){reply(res,500,{error:String(e.message||e)});}return;

@@ -90,7 +90,7 @@ python3 tools/tv.py update
 python3 tools/tv.py configure
 ```
 
-`update` überträgt die neu gebauten WGT-Dateien, installiert Starthelfer und UI und wendet anschließend das private Geräteprofil an. Der kurze Verbindungsabbruch während des Starthelfer-Updates wird berücksichtigt. `configure` setzt Capture-Modus, Aufnahmeziel und Größe, deaktiviert den diagnostischen direkten WLED-Ausgang und speichert das HyperHDR-Ziel. Der Profilwert `capture_enabled` entscheidet über den gewünschten Laufzustand. `hdr_automatic` aktiviert auf dem geprüften Tizen-6-TV die native HDR-/SDR-Erkennung; `hdr_enabled` setzt den manuellen Startwert; LUT-Erzeugung und Serverinstallation sind unter `docs/HDR.md` beschrieben.
+`update` überträgt die neu gebauten WGT-Dateien, installiert Starthelfer und UI und wendet anschließend das private Geräteprofil an. Der kurze Verbindungsabbruch während des Starthelfer-Updates wird berücksichtigt. `configure` setzt Capture-Modus, Aufnahmeziel und Größe, deaktiviert den diagnostischen direkten WLED-Ausgang und speichert das HyperHDR-Ziel. Der Profilwert `capture_enabled` entscheidet über den gewünschten Laufzustand. `hdr_automatic` aktiviert auf dem geprüften Tizen-6-TV die native HDR-/SDR-Erkennung; `hdr_enabled` setzt den manuellen Startwert, `hdr_profile` dessen PQ-/HLG-Profil. Die Automatik wählt getrennte, am VideoPost-Ausgang vermessene PQ- und HLG-Tabellen; LUT-Erzeugung und Serverinstallation sind unter `docs/HDR.md` beschrieben.
 
 Weitere Befehle:
 

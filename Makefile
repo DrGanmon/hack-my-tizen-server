@@ -14,3 +14,5 @@ test-flat:
 	python3 tests/yuv_planes_test.py
 git-check:
 	python3 tools/git_guard.py --staged
+test-hdr-separated:
+	python3 tests/hdr_separated_test.py

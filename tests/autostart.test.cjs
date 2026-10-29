@@ -2,7 +2,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
 const stage='/home/owner/share/tmp/sdk_tools',configFile=stage+'/ht-capture-config.json';
 function fixture(enabled,failures){
- let now=0,jobs=[],calls=0,pid=100,running=false,detection=null;const files=new Map([[configFile,JSON.stringify({enabled,url:'ws://192.168.1.20:8090'})]]);
+ let now=0,jobs=[],calls=0,pid=100,running=false,detection=null;const files=new Map([[configFile,JSON.stringify({enabled,url:'ws://192.168.1.20:8090'})],['/fixture/payload/hdr-tables.json',JSON.stringify({version:3,sections:{pq:0,hlg:1},raw_sha256:'0'.repeat(64)})]]);
  const mockFs={
   readFileSync(p){if(p==='/tmp/hypertizen-capture-status.json')return JSON.stringify({pid,running,sent:0,accepted:0,hdrDetection:detection});if(p==='/proc/'+pid+'/cmdline'&&running)return 'dotnet HyperTizenRunner.dll';if(files.has(p))return files.get(p);throw Error('ENOENT');},
   existsSync(p){return files.has(p);},
@@ -16,7 +16,7 @@ function fixture(enabled,failures){
  const api=ctx.module.exports(async()=>{calls++;if(calls<=failures)throw Error('SDB not ready at boot');pid++;running=true;});
  async function flush(){for(let i=0;i<15;i++)await Promise.resolve();}
  async function advance(ms){let end=now+ms;await flush();while(true){jobs.sort((a,b)=>a.due-b.due);if(!jobs.length||jobs[0].due>end)break;let job=jobs.shift();now=job.due;job.fn();await flush();}now=end;await flush();}
- return {api,advance,reportHdr(confirmed,available=true,ageMs=0){detection={source:'avoc_get_hdr_status',confirmed,available,lastSampleUtc:new Date(Date.now()-ageMs).toISOString()};},get saved(){return JSON.parse(files.get(configFile));},get calls(){return calls;},get enabled(){return JSON.parse(files.get(configFile)).enabled;},die(){running=false;}};
+ return {api,advance,reportHdr(confirmed,available=true,ageMs=0,format=confirmed?'pq':'sdr'){detection={source:'avoc_get_hdr_status',confirmed,available,formatAvailable:available,confirmedFormat:format,lastSampleUtc:new Date(Date.now()-ageMs).toISOString()};},get saved(){return JSON.parse(files.get(configFile));},get calls(){return calls;},get enabled(){return JSON.parse(files.get(configFile)).enabled;},die(){running=false;}};
 }
 (async()=>{
  const boot=fixture(true,6);boot.api.autoStart();boot.api.autoStart();await boot.advance(200000);
@@ -32,6 +32,9 @@ function fixture(enabled,failures){
  const automatic=fixture(true,0);automatic.api.autoStart();await automatic.advance(5000);automatic.api.hdrAutomatic(true);automatic.reportHdr(true);await automatic.advance(6000);
  assert(automatic.api.status().hdrEnabled);assert(automatic.api.status().hdrAutomatic);assert(automatic.enabled);let autoCalls=automatic.calls;
  await automatic.advance(4000);assert.equal(automatic.calls,autoCalls,'unchanged HDR must not restart');
+ automatic.reportHdr(true,true,0,'hlg');await automatic.advance(2000);assert.equal(automatic.api.status().configuredHdrProfile,'hlg');assert.equal(automatic.calls,autoCalls+1,'PQ to HLG must restart and select a different table');autoCalls=automatic.calls;
+ automatic.reportHdr(true,true,0,'pq');await automatic.advance(2000);assert.equal(automatic.api.status().configuredHdrProfile,'pq');assert.equal(automatic.calls,autoCalls+1);autoCalls=automatic.calls;
+
  automatic.reportHdr(false);await automatic.advance(2000);assert(!automatic.api.status().hdrEnabled);assert(automatic.enabled);assert.equal(automatic.calls,autoCalls+1,'SDR must switch back');
  automatic.reportHdr(true,true,60000);await automatic.advance(2000);assert(!automatic.api.status().hdrEnabled,'stale reports must not switch');
  automatic.reportHdr(true,false);await automatic.advance(2000);assert(!automatic.api.status().hdrEnabled,'unavailable HDR must not enable');

@@ -23,13 +23,14 @@ function render(status){
     const formatNames={pq:'HDR10/PQ',hlg:'HLG',sdr:'SDR'};
     const detectedHdr=detected&&detected.formatAvailable&&formatNames[detected.confirmedFormat]||'HDR (Format unbekannt)';
     const mode=status.hdrAutomatic?' · Automatik: '+(detected&&detected.available&&typeof detected.confirmed==='boolean'?(detected.confirmed?detectedHdr:'SDR'):'Status wird geprüft'):' · Manuell: '+(status.hdrEnabled?'HDR':'SDR');
+    const activeProfile=status.activeHdrProfile==='pq'?' · Tabelle: PQ':status.activeHdrProfile==='hlg'?' · Tabelle: HLG':' · SDR ohne HDR-Tabelle';
     const direct=status.transport==='wled-udp';
     document.getElementById('ssdpDeviceTitle').textContent=direct?'Ausgabe: WLED direkt vom TV':'HyperHDR: '+status.url;
     document.getElementById('ssdpItems').hidden=direct;
     document.getElementById('captureStatus').textContent=status.error
         ? 'Aufnahme wartet: '+status.error
         : status.running
-            ? 'Capture läuft: '+status.width+'×'+status.height+' · '+(direct?status.sent+' Farbpakete gesendet':status.accepted+' Bilder bestätigt')+mode
+            ? 'Capture läuft: '+status.width+'×'+status.height+' · '+(direct?status.sent+' Farbpakete gesendet':status.accepted+' Bilder bestätigt')+mode+activeProfile
             : status.enabled?'Automatischer Capture-Start wird wiederholt…':'Capture ausgeschaltet';
 }
 async function refresh(){
