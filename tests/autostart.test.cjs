@@ -2,9 +2,9 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
 const stage='/home/owner/share/tmp/sdk_tools',configFile=stage+'/ht-capture-config.json';
 function fixture(enabled,failures){
- let now=0,jobs=[],calls=0,pid=100,running=false;const files=new Map([[configFile,JSON.stringify({enabled,url:'ws://192.168.1.20:8090'})]]);
+ let now=0,jobs=[],calls=0,pid=100,running=false,detection=null;const files=new Map([[configFile,JSON.stringify({enabled,url:'ws://192.168.1.20:8090'})]]);
  const mockFs={
-  readFileSync(p){if(p==='/tmp/hypertizen-capture-status.json')return JSON.stringify({pid,running,sent:0,accepted:0});if(p==='/proc/'+pid+'/cmdline'&&running)return 'dotnet HyperTizenRunner.dll';if(files.has(p))return files.get(p);throw Error('ENOENT');},
+  readFileSync(p){if(p==='/tmp/hypertizen-capture-status.json')return JSON.stringify({pid,running,sent:0,accepted:0,hdrDetection:detection});if(p==='/proc/'+pid+'/cmdline'&&running)return 'dotnet HyperTizenRunner.dll';if(files.has(p))return files.get(p);throw Error('ENOENT');},
   existsSync(p){return files.has(p);},
   writeFileSync(p,v){files.set(p,String(v));if(p==='/tmp/hypertizen-capture.stop')running=false;},
   unlinkSync(p){files.delete(p);},
@@ -16,7 +16,7 @@ function fixture(enabled,failures){
  const api=ctx.module.exports(async()=>{calls++;if(calls<=failures)throw Error('SDB not ready at boot');pid++;running=true;});
  async function flush(){for(let i=0;i<15;i++)await Promise.resolve();}
  async function advance(ms){let end=now+ms;await flush();while(true){jobs.sort((a,b)=>a.due-b.due);if(!jobs.length||jobs[0].due>end)break;let job=jobs.shift();now=job.due;job.fn();await flush();}now=end;await flush();}
- return {api,advance,get calls(){return calls;},get enabled(){return JSON.parse(files.get(configFile)).enabled;},die(){running=false;}};
+ return {api,advance,reportHdr(confirmed,available=true,ageMs=0){detection={source:'avoc_get_hdr_status',confirmed,available,lastSampleUtc:new Date(Date.now()-ageMs).toISOString()};},get saved(){return JSON.parse(files.get(configFile));},get calls(){return calls;},get enabled(){return JSON.parse(files.get(configFile)).enabled;},die(){running=false;}};
 }
 (async()=>{
  const boot=fixture(true,6);boot.api.autoStart();boot.api.autoStart();await boot.advance(200000);
@@ -29,5 +29,14 @@ function fixture(enabled,failures){
  const beforeHdr=manual.calls;await manual.api.hdr(true);assert(manual.api.status().hdrEnabled);assert(manual.enabled);assert.equal(manual.calls,beforeHdr+1,'HDR switch must restart running capture');
  await manual.api.stop();const stoppedCalls=manual.calls;await manual.api.hdr(false);assert(!manual.api.status().hdrEnabled);assert(!manual.enabled);assert.equal(manual.calls,stoppedCalls,'HDR switch must not enable a stopped capture');
  await assert.rejects(manual.api.hdr('true'),/boolean/);
+ const automatic=fixture(true,0);automatic.api.autoStart();await automatic.advance(5000);automatic.api.hdrAutomatic(true);automatic.reportHdr(true);await automatic.advance(6000);
+ assert(automatic.api.status().hdrEnabled);assert(automatic.api.status().hdrAutomatic);assert(automatic.enabled);let autoCalls=automatic.calls;
+ await automatic.advance(4000);assert.equal(automatic.calls,autoCalls,'unchanged HDR must not restart');
+ automatic.reportHdr(false);await automatic.advance(2000);assert(!automatic.api.status().hdrEnabled);assert(automatic.enabled);assert.equal(automatic.calls,autoCalls+1,'SDR must switch back');
+ automatic.reportHdr(true,true,60000);await automatic.advance(2000);assert(!automatic.api.status().hdrEnabled,'stale reports must not switch');
+ automatic.reportHdr(true,false);await automatic.advance(2000);assert(!automatic.api.status().hdrEnabled,'unavailable HDR must not enable');
+ automatic.reportHdr(true);await automatic.advance(2000);assert(automatic.api.status().hdrEnabled);automatic.reportHdr(false,false);await automatic.advance(2000);assert(!automatic.api.status().hdrEnabled,'detector fallback must disable HDR');
+ automatic.api.hdrAutomatic(false);autoCalls=automatic.calls;automatic.reportHdr(true);await automatic.advance(6000);assert.equal(automatic.calls,autoCalls,'manual mode ignores detected changes');
+ assert.equal(automatic.saved.hdrAutomatic,false,'mode must persist');await assert.rejects(Promise.resolve().then(()=>automatic.api.hdrAutomatic('true')),/boolean/);
  console.log('PASS delayed boot readiness, unlimited supervised retry, duplicate-monitor prevention, crash recovery, persistent manual enable and explicit disable.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -5,6 +5,8 @@ test:
 	node tests/ui-start.test.cjs
 	node tests/autostart.test.cjs
 	python3 tests/helper_output_test.py
+test-hdr-auto:
+	python3 tests/hdr_auto_test.py
 test-hdr:
 	python3 tests/hdr_lut_test.py
 test-flat:

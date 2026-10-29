@@ -7,6 +7,7 @@ const ctx={document:doc,window:null,setInterval(){},HYPERTIZEN_CAPTURE_TOKEN:'te
  requests.push({url,opts});assert.equal(opts.headers.Authorization,'Bearer test-token');
  if(fail)return {ok:false,status:500,json:async()=>({error:'Source unavailable'})};
  if(url.endsWith('/start'))state={...state,running:true,accepted:1};
+ if(url.endsWith('/hdr-auto'))state={...state,hdrAutomatic:JSON.parse(opts.body).enabled};
  if(url.endsWith('/hdr'))state={...state,hdrEnabled:JSON.parse(opts.body).enabled};
  if(url.endsWith('/stop'))state={...state,running:false};
  return {ok:true,json:async()=>({...state})};
@@ -22,6 +23,9 @@ for(const file of ['wsClient.js','navigation.js'])vm.runInContext(fs.readFileSyn
  state={...state,error:'Capture unavailable'};await vm.runInContext('refresh()',ctx);assert.equal(elements.captureStatus.textContent,'Aufnahme wartet: Capture unavailable');
  state={...state,running:false,enabled:true,error:'SDB not ready'};await vm.runInContext('refresh()',ctx);assert(toggle.checked,'pending autostart must preserve the enabled switch');
  const hdr=elements.hdr;hdr.checked=true;await hdr.onchange({target:hdr});assert(hdr.checked);assert(!hdr.disabled);
+ const hdrAuto=elements.hdrAuto;hdrAuto.checked=true;await hdrAuto.onchange({target:hdrAuto});assert(hdrAuto.checked);assert(hdr.disabled,'manual HDR must be disabled in automatic mode');
+ state={...state,error:'',running:true,hdrDetection:{available:true,confirmed:false}};await vm.runInContext('refresh()',ctx);assert(elements.captureStatus.textContent.includes('Automatik: SDR'));
+ hdrAuto.checked=false;await hdrAuto.onchange({target:hdrAuto});assert(!hdr.disabled);
  fail=true;hdr.checked=false;await hdr.onchange({target:hdr});assert(hdr.checked,'failed HDR update must restore previous switch');
  fail=true;toggle.checked=true;await toggle.onchange({target:toggle});assert(!toggle.checked);assert.equal(elements.captureStatus.textContent,'Source unavailable');assert(!toggle.disabled);
  doc.activeElement=null;assert.doesNotThrow(()=>events.keydown({key:'Enter',preventDefault(){}}));

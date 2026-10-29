@@ -11,7 +11,7 @@ Die tatsächlichen IP-Adressen und das Geräteprofil stehen in **`.private/setti
 Bewährtes Profil für **YouTube direkt auf dem TV**:
 
 - Capture-Modus **1 / VideoPost**, Aufnahmeziel **20 FPS**.
-- Vollständige Aufnahmeanforderung **960 × 540**, danach für SDR Reduktion auf **64 × 36** und PNG-Übertragung an HyperHDR, Priorität **99**. Für HDR gibt es einen umschaltbaren NV12-Pfad mit **256 × 144** über Port 19400; siehe `docs/HDR.md`.
+- Vollständige Aufnahmeanforderung **960 × 540**, danach für SDR Reduktion auf **64 × 36** und PNG-Übertragung an HyperHDR, Priorität **99**. Für HDR gibt es einen umschaltbaren NV12-Pfad mit **256 × 144** über Port 19400; siehe `docs/HDR.md`. Die native HDR-/SDR-Erkennung kann auf dem geprüften TV automatisch den passenden Übertragungsweg wählen.
 - LED-Zuordnung, Farbverarbeitung und ggf. Glättung erfolgen in HyperHDR. Glättung war zum Zeitpunkt des Serverumzugs deaktiviert und wurde so übernommen.
 - TV-Entwicklermodus: **Host-PC-IP 127.0.0.1** für den laufenden lokalen Starthelfer.
 
@@ -90,7 +90,7 @@ python3 tools/tv.py update
 python3 tools/tv.py configure
 ```
 
-`update` überträgt die neu gebauten WGT-Dateien, installiert Starthelfer und UI und wendet anschließend das private Geräteprofil an. Der kurze Verbindungsabbruch während des Starthelfer-Updates wird berücksichtigt. `configure` setzt Capture-Modus, Aufnahmeziel und Größe, deaktiviert den diagnostischen direkten WLED-Ausgang und speichert das HyperHDR-Ziel. Der Profilwert `capture_enabled` entscheidet über den gewünschten Laufzustand. `hdr_enabled` setzt das persistente HDR-Profil; LUT-Erzeugung und Serverinstallation sind unter `docs/HDR.md` beschrieben.
+`update` überträgt die neu gebauten WGT-Dateien, installiert Starthelfer und UI und wendet anschließend das private Geräteprofil an. Der kurze Verbindungsabbruch während des Starthelfer-Updates wird berücksichtigt. `configure` setzt Capture-Modus, Aufnahmeziel und Größe, deaktiviert den diagnostischen direkten WLED-Ausgang und speichert das HyperHDR-Ziel. Der Profilwert `capture_enabled` entscheidet über den gewünschten Laufzustand. `hdr_automatic` aktiviert auf dem geprüften Tizen-6-TV die native HDR-/SDR-Erkennung; `hdr_enabled` setzt den manuellen Startwert; LUT-Erzeugung und Serverinstallation sind unter `docs/HDR.md` beschrieben.
 
 Weitere Befehle:
 

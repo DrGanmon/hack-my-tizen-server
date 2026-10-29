@@ -19,6 +19,7 @@ def configure():
  if 'HT_PROFILE_READY' not in result.get('output',''):raise RuntimeError('TV-Profil wurde nicht bestätigt; configure erneut ausführen und Status prüfen')
  api('capture/server',{'url':cfg['hyperhdr_url']})
  api('capture/hdr',{'enabled':bool(cfg.get('hdr_enabled',False))})
+ api('capture/hdr-auto',{'enabled':bool(cfg.get('hdr_automatic',False))})
  return api('capture/start') if cfg['capture_enabled'] else api('capture/status')
 def update(helper=True,ui=True):
  if helper:

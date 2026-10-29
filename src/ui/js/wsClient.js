@@ -14,14 +14,20 @@ function render(status){
     lastStatus=status;
     document.getElementById('status').textContent='Verbunden';
     if(!operation)document.getElementById('enabled').checked=status.enabled===undefined?!!status.running:!!status.enabled;
-    if(!operation)document.getElementById('hdr').checked=!!status.hdrEnabled;
+    if(!operation){
+        document.getElementById('hdr').checked=!!status.hdrEnabled;
+        document.getElementById('hdrAuto').checked=!!status.hdrAutomatic;
+        document.getElementById('hdr').disabled=!!status.hdrAutomatic;
+    }
+    const detected=status.hdrDetection;
+    const mode=status.hdrAutomatic?' · Automatik: '+(detected&&detected.available&&typeof detected.confirmed==='boolean'?(detected.confirmed?'HDR':'SDR'):'Status wird geprüft'):' · Manuell: '+(status.hdrEnabled?'HDR':'SDR');
     const direct=status.transport==='wled-udp';
     document.getElementById('ssdpDeviceTitle').textContent=direct?'Ausgabe: WLED direkt vom TV':'HyperHDR: '+status.url;
     document.getElementById('ssdpItems').hidden=direct;
     document.getElementById('captureStatus').textContent=status.error
         ? 'Aufnahme wartet: '+status.error
         : status.running
-            ? 'Capture läuft: '+status.width+'×'+status.height+' · '+(direct?status.sent+' Farbpakete gesendet':status.accepted+' Bilder bestätigt')
+            ? 'Capture läuft: '+status.width+'×'+status.height+' · '+(direct?status.sent+' Farbpakete gesendet':status.accepted+' Bilder bestätigt')+mode
             : status.enabled?'Automatischer Capture-Start wird wiederholt…':'Capture ausgeschaltet';
 }
 async function refresh(){
@@ -34,6 +40,12 @@ function open(){
         operation=true;event.target.disabled=true;
         try{const status=await api(event.target.checked?'start':'stop','POST');operation=false;render(status);}
         catch(error){event.target.checked=false;document.getElementById('captureStatus').textContent=error.message;}
+        finally{operation=false;event.target.disabled=false;event.target.focus();}
+    };
+    document.getElementById('hdrAuto').onchange=async function(event){
+        operation=true;event.target.disabled=true;
+        try{const status=await api('hdr-auto','POST',{enabled:event.target.checked});operation=false;render(status);}
+        catch(error){event.target.checked=!!(lastStatus&&lastStatus.hdrAutomatic);document.getElementById('captureStatus').textContent=error.message;}
         finally{operation=false;event.target.disabled=false;event.target.focus();}
     };
     document.getElementById('hdr').onchange=async function(event){
