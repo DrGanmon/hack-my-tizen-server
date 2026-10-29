@@ -20,7 +20,9 @@ function render(status){
         document.getElementById('hdr').disabled=!!status.hdrAutomatic;
     }
     const detected=status.hdrDetection;
-    const mode=status.hdrAutomatic?' · Automatik: '+(detected&&detected.available&&typeof detected.confirmed==='boolean'?(detected.confirmed?'HDR':'SDR'):'Status wird geprüft'):' · Manuell: '+(status.hdrEnabled?'HDR':'SDR');
+    const formatNames={pq:'HDR10/PQ',hlg:'HLG',sdr:'SDR'};
+    const detectedHdr=detected&&detected.formatAvailable&&formatNames[detected.confirmedFormat]||'HDR (Format unbekannt)';
+    const mode=status.hdrAutomatic?' · Automatik: '+(detected&&detected.available&&typeof detected.confirmed==='boolean'?(detected.confirmed?detectedHdr:'SDR'):'Status wird geprüft'):' · Manuell: '+(status.hdrEnabled?'HDR':'SDR');
     const direct=status.transport==='wled-udp';
     document.getElementById('ssdpDeviceTitle').textContent=direct?'Ausgabe: WLED direkt vom TV':'HyperHDR: '+status.url;
     document.getElementById('ssdpItems').hidden=direct;

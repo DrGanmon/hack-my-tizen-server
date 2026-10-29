@@ -11,7 +11,7 @@ Die tatsächlichen IP-Adressen und das Geräteprofil stehen in **`.private/setti
 Bewährtes Profil für **YouTube direkt auf dem TV**:
 
 - Capture-Modus **1 / VideoPost**, Aufnahmeziel **20 FPS**.
-- Vollständige Aufnahmeanforderung **960 × 540**, danach für SDR Reduktion auf **64 × 36** und PNG-Übertragung an HyperHDR, Priorität **99**. Für HDR gibt es einen umschaltbaren NV12-Pfad mit **256 × 144** über Port 19400; siehe `docs/HDR.md`. Die native HDR-/SDR-Erkennung kann auf dem geprüften TV automatisch den passenden Übertragungsweg wählen.
+- Vollständige Aufnahmeanforderung **960 × 540**, danach für SDR Reduktion auf **64 × 36** und PNG-Übertragung an HyperHDR, Priorität **99**. Für HDR gibt es einen umschaltbaren NV12-Pfad mit **256 × 144** über Port 19400; siehe `docs/HDR.md`. Die native HDR-/SDR-Erkennung wählt auf dem geprüften TV automatisch den Übertragungsweg; eine zusätzliche, mit Testclips geprüfte Abfrage zeigt SDR, HDR10/PQ oder HLG an. Das HDR-Farbprofil bleibt eine empirische Capture-Korrektur.
 - LED-Zuordnung, Farbverarbeitung und ggf. Glättung erfolgen in HyperHDR. Glättung war zum Zeitpunkt des Serverumzugs deaktiviert und wurde so übernommen.
 - TV-Entwicklermodus: **Host-PC-IP 127.0.0.1** für den laufenden lokalen Starthelfer.
 

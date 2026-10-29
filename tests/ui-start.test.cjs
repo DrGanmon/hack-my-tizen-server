@@ -25,6 +25,9 @@ for(const file of ['wsClient.js','navigation.js'])vm.runInContext(fs.readFileSyn
  const hdr=elements.hdr;hdr.checked=true;await hdr.onchange({target:hdr});assert(hdr.checked);assert(!hdr.disabled);
  const hdrAuto=elements.hdrAuto;hdrAuto.checked=true;await hdrAuto.onchange({target:hdrAuto});assert(hdrAuto.checked);assert(hdr.disabled,'manual HDR must be disabled in automatic mode');
  state={...state,error:'',running:true,hdrDetection:{available:true,confirmed:false}};await vm.runInContext('refresh()',ctx);assert(elements.captureStatus.textContent.includes('Automatik: SDR'));
+ state={...state,hdrDetection:{available:true,confirmed:true,formatAvailable:true,confirmedFormat:'pq'}};await vm.runInContext('refresh()',ctx);assert(elements.captureStatus.textContent.includes('Automatik: HDR10/PQ'));
+ state={...state,hdrDetection:{available:true,confirmed:true,formatAvailable:true,confirmedFormat:'hlg'}};await vm.runInContext('refresh()',ctx);assert(elements.captureStatus.textContent.includes('Automatik: HLG'));
+ state={...state,hdrDetection:{available:true,confirmed:true,formatAvailable:false,confirmedFormat:'unknown'}};await vm.runInContext('refresh()',ctx);assert(elements.captureStatus.textContent.includes('Format unbekannt'));
  hdrAuto.checked=false;await hdrAuto.onchange({target:hdrAuto});assert(!hdr.disabled);
  fail=true;hdr.checked=false;await hdr.onchange({target:hdr});assert(hdr.checked,'failed HDR update must restore previous switch');
  fail=true;toggle.checked=true;await toggle.onchange({target:toggle});assert(!toggle.checked);assert.equal(elements.captureStatus.textContent,'Source unavailable');assert(!toggle.disabled);
