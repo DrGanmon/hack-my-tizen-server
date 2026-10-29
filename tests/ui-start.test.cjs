@@ -19,6 +19,7 @@ for(const file of ['wsClient.js','navigation.js'])vm.runInContext(fs.readFileSyn
  state={...state,running:true,transport:'wled-udp',sent:123,accepted:0};await vm.runInContext('refresh()',ctx);
  assert(elements.captureStatus.textContent.includes('123 Farbpakete gesendet'));assert.equal(elements.ssdpDeviceTitle.textContent,'Ausgabe: WLED direkt vom TV');assert(elements.ssdpItems.hidden);
  state={...state,error:'Capture unavailable'};await vm.runInContext('refresh()',ctx);assert.equal(elements.captureStatus.textContent,'Aufnahme wartet: Capture unavailable');
+ state={...state,running:false,enabled:true,error:'SDB not ready'};await vm.runInContext('refresh()',ctx);assert(toggle.checked,'pending autostart must preserve the enabled switch');
  fail=true;toggle.checked=true;await toggle.onchange({target:toggle});assert(!toggle.checked);assert.equal(elements.captureStatus.textContent,'Source unavailable');assert(!toggle.disabled);
  doc.activeElement=null;assert.doesNotThrow(()=>events.keydown({key:'Enter',preventDefault(){}}));
  assert(requests.some(r=>r.url.endsWith('/start')&&r.opts.method==='POST'));

@@ -13,7 +13,7 @@ async function api(action,method,data){
 function render(status){
     lastStatus=status;
     document.getElementById('status').textContent='Verbunden';
-    if(!operation)document.getElementById('enabled').checked=!!status.running;
+    if(!operation)document.getElementById('enabled').checked=status.enabled===undefined?!!status.running:!!status.enabled;
     const direct=status.transport==='wled-udp';
     document.getElementById('ssdpDeviceTitle').textContent=direct?'Ausgabe: WLED direkt vom TV':'HyperHDR: '+status.url;
     document.getElementById('ssdpItems').hidden=direct;
@@ -21,7 +21,7 @@ function render(status){
         ? 'Aufnahme wartet: '+status.error
         : status.running
             ? 'Capture läuft: '+status.width+'×'+status.height+' · '+(direct?status.sent+' Farbpakete gesendet':status.accepted+' Bilder bestätigt')
-            : 'Capture ausgeschaltet';
+            : status.enabled?'Automatischer Capture-Start wird wiederholt…':'Capture ausgeschaltet';
 }
 async function refresh(){
     if(operation)return;

@@ -117,7 +117,9 @@ Der lokale SDK-Startweg ist ein privilegierter Entwicklerzugriff. Im produktiv g
 
 ## Autostart und Grenzen
 
-Der Starthelfer ist mit `on-boot=true` und `auto-restart=true` registriert. Der Aktivzustand und das Ziel werden auf dem TV gespeichert. Nach `configure` soll die Erfassung beim Start des Starthelfers wieder anlaufen. Ein kompletter TV-Kaltstart wurde im bisherigen Verlauf noch nicht als End-to-End-Test bestätigt; das nach Änderungen einmal praktisch prüfen.
+Der Starthelfer ist mit `on-boot=true` und `auto-restart=true` registriert. Der Dienststart beim Booten wurde am TV beobachtet. Ab Version 0.3.1 überwacht der Dienst den gewünschten Capture-Zustand dauerhaft: verspätetes SDB, ein beendeter Runner oder ein später verfügbarer Server dürfen den Autostart nicht dauerhaft abschalten. Fehlversuche werden mit bis zu 30 Sekunden Abstand wiederholt. Manuelles Ausschalten deaktiviert diese Wiederanläufe.
+
+Die Oberfläche zeigt den gespeicherten Einschaltwunsch auch während eines noch ausstehenden Starts an. Der Runner wartet bei fehlender Videoquelle und versucht Serververbindungen ohne das frühere Acht-Versuche-Limit erneut. Der automatische Prozessneustart wurde live geprüft; die erneute vollständige Kaltstart-/Bildempfangsprüfung steht noch aus. Siehe `docs/AUTOSTART.md`.
 
 Kleinere native Aufnahmeanforderungen wurden verworfen, weil sie einen Bildausschnitt statt einer zuverlässigen Vollbildverkleinerung lieferten. **960 540 beibehalten.** Die Ausgabeauflösung 64×36 ist davon unabhängig.
 

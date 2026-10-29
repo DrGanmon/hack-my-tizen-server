@@ -2,7 +2,8 @@
 var fs=require('fs'),path=require('path');
 module.exports=function(runSDK){
  var stage='/home/owner/share/tmp/sdk_tools',statusFile='/tmp/hypertizen-capture-status.json',stopFile='/tmp/hypertizen-capture.stop',configFile=stage+'/ht-capture-config.json';
- var config={enabled:false,url:'ws://192.168.1.20:8090'},busy=false,lastError='';
+ var config={enabled:false,url:'ws://192.168.1.20:8090'},busy=false,transition=false,lastError='',monitorStarted=false;
+ var auto={attempts:0,consecutiveFailures:0,nextRetryMs:0,lastError:'',lastSuccessUptime:null,events:[]};
  try{var saved=JSON.parse(fs.readFileSync(configFile,'utf8'));if(typeof saved.enabled==='boolean')config.enabled=saved.enabled;if(validUrl(saved.url))config.url=saved.url;}catch(e){}
  function validUrl(value){
   if(typeof value!=='string'||!/^ws:\/\/[0-9.]+:[0-9]+\/?$/.test(value))return false;
@@ -10,10 +11,16 @@ module.exports=function(runSDK){
  }
  function save(){fs.writeFileSync(configFile,JSON.stringify(config));}
  function alive(pid){try{return /HyperTizenRunner\.dll/.test(fs.readFileSync('/proc/'+pid+'/cmdline','utf8'));}catch(e){return false;}}
+ function event(kind,message){
+  var record={uptimeSeconds:Math.round(process.uptime()),kind:kind,message:String(message||'').slice(-1000)};
+  auto.events.push(record);if(auto.events.length>10)auto.events.shift();
+  try{var log=stage+'/ht-autostart.log';if(fs.existsSync(log)&&fs.statSync(log).size>65536)fs.writeFileSync(log,'',{mode:0o600});fs.appendFileSync(log,JSON.stringify(record)+'\n',{mode:0o600});}catch(e){}
+ }
  function status(){
   var result={running:false,sent:0,accepted:0};try{result=JSON.parse(fs.readFileSync(statusFile,'utf8'));}catch(e){}
   result.running=!!result.running&&Number.isInteger(result.pid)&&alive(result.pid);
   result.enabled=config.enabled;result.url=config.url;
+  result.autostart={monitoring:monitorStarted,attempts:auto.attempts,consecutiveFailures:auto.consecutiveFailures,nextRetryMs:auto.nextRetryMs,lastError:auto.lastError,lastSuccessUptime:auto.lastSuccessUptime,events:auto.events.slice()};
   if(lastError)result.error=lastError;
   return result;
  }
@@ -21,23 +28,48 @@ module.exports=function(runSDK){
  async function stop(persist){
   if(persist!==false){config.enabled=false;save();}
   fs.writeFileSync(stopFile,'stop');
-  for(var n=0;n<25;n++){if(!status().running)return status();await new Promise(function(resolve){setTimeout(resolve,100)});}
-  throw Error('Capture process did not stop within 2.5 seconds');
+  for(var n=0;n<80;n++){if(!status().running)return status();await new Promise(function(resolve){setTimeout(resolve,100)});}
+  throw Error('Capture process did not stop within 8 seconds');
  }
  async function start(persist){
+  // Persist the user's intent before trying SDB. A transient boot error must not disable autostart.
+  if(persist!==false){config.enabled=true;save();}
   if(busy)throw Error('Capture startup already in progress');busy=true;
   try{
-   if(status().running){if(persist!==false){config.enabled=true;save();}return status();}
+   if(status().running){lastError='';return status();}
    stageRunner();try{fs.unlinkSync(stopFile)}catch(e){}
    lastError='';
    var script='setsid /bin/bash -c \'exec -a /usr/bin/tzcapturesample /usr/bin/dotnet '+stage+'/HyperTizenRunner.dll '+config.url+'\' </dev/null >'+stage+'/ht-capture-runner.log 2>&1 &';
    await runSDK(script);
-   for(var n=0;n<30;n++){var s=status();if(s.running){if(persist!==false){config.enabled=true;save();}return status();}await new Promise(function(resolve){setTimeout(resolve,100)});}
+   for(var n=0;n<30;n++){var s=status();if(s.running)return status();await new Promise(function(resolve){setTimeout(resolve,100)});}
    var message='Capture startup failed';try{message+=': '+fs.readFileSync(stage+'/ht-capture-runner.log','utf8').slice(-1000);}catch(e){}
-   lastError=message;if(persist!==false){config.enabled=false;save();}throw Error(message);
-  }finally{busy=false;}
+   throw Error(message);
+  }catch(e){lastError=e.message;throw e;}
+  finally{busy=false;}
  }
- async function server(url){if(!validUrl(url))throw Error('Expected a private IPv4 HyperHDR ws://address:port URL');if(config.url===url)return status();var was=status().running;if(was)await stop(false);config.url=url;save();if(was)return start(false);return status();}
- function autoStart(){if(!config.enabled)return;var attempt=0;function run(){start(false).catch(function(e){lastError=e.message;if(++attempt<4)setTimeout(run,8000);});}setTimeout(run,4000);}
+ async function server(url){
+  if(!validUrl(url))throw Error('Expected a private IPv4 HyperHDR ws://address:port URL');
+  if(config.url===url)return status();if(busy||transition)throw Error('Capture startup already in progress');
+  transition=true;
+  try{var was=status().running;if(was)await stop(false);config.url=url;save();if(was)return await start(false);return status();}
+  finally{transition=false;}
+ }
+ function autoStart(){
+  if(monitorStarted)return;monitorStarted=true;event('monitor-started','Persistent capture supervision enabled');
+  function schedule(ms){auto.nextRetryMs=ms;setTimeout(tick,ms);}
+  async function tick(){
+   auto.nextRetryMs=0;
+   if(!config.enabled||busy||transition){schedule(5000);return;}
+   if(status().running){lastError='';auto.lastError='';auto.consecutiveFailures=0;schedule(5000);return;}
+   auto.attempts++;event('start-attempt','Attempt '+auto.attempts);
+   try{
+    await start(false);auto.consecutiveFailures=0;auto.lastError='';auto.lastSuccessUptime=Math.round(process.uptime());event('started','Capture process is running');schedule(5000);
+   }catch(e){
+    auto.consecutiveFailures++;auto.lastError=e.message;event('retry',e.message);
+    schedule(Math.min(30000,5000*Math.pow(2,Math.min(auto.consecutiveFailures-1,3))));
+   }
+  }
+  schedule(4000);
+ }
  return {status:status,start:start,stop:stop,server:server,autoStart:autoStart};
 };
