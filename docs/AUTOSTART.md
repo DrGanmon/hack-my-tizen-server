@@ -28,4 +28,12 @@ Live wurde der Runner gezielt beendet. Der Starthelfer startete einen neuen Proz
 4. Bis zu drei Minuten für den verzögerten Tizen-Dienst-/SDK-Start warten.
 5. Vom Rechner `python3 tools/tv.py status` abfragen. Erwartet: enabled=true, running=true, connected=true, zunehmende accepted-Zähler und autostart.monitoring=true.
 
-Bei disabled/enabled=false wurde der gespeicherte Einschaltwunsch deaktiviert. Bei running=true und Bildaufnahmefehlern läuft der Prozess, aber der TV liefert noch keine nutzbaren Videodaten. Bei autostart-Fehlern das Ereignisprotokoll im Status prüfen. Dieser vollständige Kaltstarttest wird erst nach tatsächlicher Durchführung als bestanden dokumentiert.
+Bei disabled/enabled=false wurde der gespeicherte Einschaltwunsch deaktiviert. Bei running=true und Bildaufnahmefehlern läuft der Prozess, aber der TV liefert noch keine nutzbaren Videodaten. Bei autostart-Fehlern das Ereignisprotokoll im Status prüfen. Dieser vollständige Kaltstarttest wurde anschließend tatsächlich durchgeführt und bestanden; siehe Nachweis unten.
+
+## Bestätigter Neustarttest am 29.10.2026
+
+Der Nutzer startete den TV vollständig neu und öffnete nur YouTube mit laufendem Video. HyperTizen und Starthelfer wurden nicht manuell geöffnet oder aktiviert. Eine geänderte Kernel-Boot-ID bestätigt den neuen Bootvorgang.
+
+Der Starthelfer protokollierte einen automatischen Startversuch bei Dienstlaufzeit fünf Sekunden und einen laufenden Prozess bei sechs Sekunden. Aus Prozessstartzeit und Kernel-Tickrate ergibt sich ein Runner-Start etwa 110,5 Sekunden nach dem TV-Boot. Bei der Prüfung liefen Aufnahme und Verbindung; HyperHDR hatte bereits mehr als 1700 Bilder bestätigt. WLED war aktiv und meldete den neuen HyperHDR-Server als Sender. Der Nutzer bestätigte eingeschaltete LEDs.
+
+Damit sind automatischer Dienststart, automatischer Capture-Start und anschließender Bild-/LED-Betrieb nachgewiesen. Die beobachtete Verzögerung liegt hauptsächlich vor dem Start des Tizen-Webdienstes. Die Rohdaten einschließlich Boot-ID bleiben lokal in `.private/backups/autostart-coldboot-test.json` und werden nicht committet.
