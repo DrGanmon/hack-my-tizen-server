@@ -1,0 +1,19 @@
+# Systemweites Overlay: erster Nachweis
+
+Auf dem vorhandenen QN85A/Tizen 6 wurde ein natives EFL-Benachrichtigungsfenster über einer laufenden Netflix-Wiedergabe angezeigt. Der Nutzer bestätigte Sichtbarkeit und ununterbrochene Wiedergabe. Der Prozess lief als SDK-Benutzer UID 901, Gruppe display, Smack-Kontext System. Kein neuer Root-Versuch, keine App-Installation und keine Änderung der Wiedergabe waren nötig.
+
+Verwendet wurden Elementary/Evas, Wayland-SHM, Fensterart 12 und `efl_util_set_notification_window_level(..., 40)` mit Rückgabecode 0. Das transparente 1920×1080-Fenster zeichnet nur oben rechts einen Testbanner. Fokus wird übersprungen, der Eingabebereich ist leer. Ecore beendet die Anzeige nach fünf Sekunden; ein separater Thread beendet den Prozess spätestens nach neun Sekunden. Nach Ende schließt die Wayland-Verbindung das Fenster. Der Diagnoseprozess übernimmt keine App-Steuerung.
+
+Quellcode: `src/diagnostics/overlay/OverlayProbe.cs`. Die Signaturen und der grundlegende Fensteransatz wurden aus dem Unlicense-Projekt chris-ritsen/samsung-tv-root, Datei `payloads/qn90f/Qn90fEflTextOverlayProbe.cs`, abgeleitet. Der hier erfolgreiche Test wurde an Tizen 6 angepasst. Der fremde Code behauptet nur QN90F-Unterstützung; der lokale Live-Test liefert den separaten Nachweis für dieses Gerät.
+
+## Grenzen
+
+Bestätigt sind ein statisches Grafik-/Textfenster über Netflix und dessen selbstständiges Schließen. HDMI, YouTube, Kamerabilder, Video-Dekodierung, Ton und interaktive Fenster sind damit noch nicht getestet. SDK-Gruppenrechte und das Vorhandensein der Bibliotheken allein sind keine allgemeine Kompatibilitätszusage. Die EFL-Protokolle enthalten Warnungen über SDK-Konfigurationspfade und einen internen Safety-Check; der Test lief dennoch mit Exitcode 0. Keine System-Konfigurationsdateien wurden dafür geändert.
+
+## Erneuter Test
+
+Vor jedem Lauf zwingend AGENTS.md beachten: aktuelle Quelle/App und Wiedergabezustand erfassen, Zustimmung zum Testfenster und gegebenenfalls Wiederherstellung einholen. Nicht automatisch im Rahmen allgemeiner Tests ausführen. Nicht `tv.py update` verwenden: das Produktionspaket braucht keine Änderung.
+
+Mit dem lokalen .NET-SDK und privaten Offline-Paketen das Diagnoseprojekt als netcoreapp3.1 bauen. DLL, deps.json und runtimeconfig.json über den vorhandenen authentifizierten Staging-Endpunkt übertragen und nach ausdrücklicher Zustimmung mit dem bestehenden SDK-Zugang starten. Keine dauerhafte Installation. Keine erweiterte Berechtigung vorweg anfordern: der bestätigte Lauf funktionierte ohne Root.
+
+Der Prozess muss `OVERLAY_SHOWN`, `OVERLAY_CLOSED` und Exitcode 0 melden; anschließend Sichtbarkeit und laufende Wiedergabe vom Nutzer bestätigen lassen. Falls die Wiedergabe verdrängt wurde, die vereinbarte Quelle/App wiederherstellen. Danach nur die eigenen Diagnose-Artefakte entfernen. Die privaten Vorher-/Nachher-Statusdaten und Testprotokolle bleiben unter `.private/backups/overlay-preflight-*/` und werden nicht committed.
