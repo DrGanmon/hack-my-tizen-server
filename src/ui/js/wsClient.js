@@ -1,0 +1,42 @@
+let deviceIP;
+let operation=false;
+let lastStatus=null;
+function base(){return 'http://'+deviceIP+':8097/capture/';}
+async function api(action,method,data){
+    const options={method:method||'GET',headers:{Authorization:'Bearer '+window.HYPERTIZEN_CAPTURE_TOKEN}};
+    if(data!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(data);}
+    const response=await fetch(base()+action,options);
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||'Dienstfehler '+response.status);
+    return result;
+}
+function render(status){
+    lastStatus=status;
+    document.getElementById('status').textContent='Verbunden';
+    if(!operation)document.getElementById('enabled').checked=!!status.running;
+    const direct=status.transport==='wled-udp';
+    document.getElementById('ssdpDeviceTitle').textContent=direct?'Ausgabe: WLED direkt vom TV':'HyperHDR: '+status.url;
+    document.getElementById('ssdpItems').hidden=direct;
+    document.getElementById('captureStatus').textContent=status.error
+        ? 'Aufnahme wartet: '+status.error
+        : status.running
+            ? 'Capture läuft: '+status.width+'×'+status.height+' · '+(direct?status.sent+' Farbpakete gesendet':status.accepted+' Bilder bestätigt')
+            : 'Capture ausgeschaltet';
+}
+async function refresh(){
+    if(operation)return;
+    try{render(await api('status'));}
+    catch(error){document.getElementById('status').textContent='Starthelfer nicht erreichbar';document.getElementById('captureStatus').textContent=error.message;}
+}
+function open(){
+    document.getElementById('enabled').onchange=async function(event){
+        operation=true;event.target.disabled=true;
+        try{const status=await api(event.target.checked?'start':'stop','POST');operation=false;render(status);}
+        catch(error){event.target.checked=false;document.getElementById('captureStatus').textContent=error.message;}
+        finally{operation=false;event.target.disabled=false;event.target.focus();}
+    };
+    const button=document.createElement('button');button.className='ssdpItem';button.textContent='HyperHDR 192.168.1.20:8090';
+    button.onclick=async function(){operation=true;try{render(await api('server','POST',{url:'ws://192.168.1.20:8090'}));}catch(error){document.getElementById('captureStatus').textContent=error.message;}finally{operation=false;document.getElementById('enabled').focus();}};
+    document.getElementById('ssdpItems').appendChild(button);
+    document.getElementById('enabled').focus();refresh();setInterval(refresh,2000);
+}

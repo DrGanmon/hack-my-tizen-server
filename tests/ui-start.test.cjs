@@ -1,0 +1,26 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
+const elements={},events={},requests=[];
+const doc={activeElement:null,getElementById(id){return elements[id]||=(make());},createElement:make,querySelectorAll(){return [this.getElementById('enabled'),...this.getElementById('ssdpItems').children];},addEventListener(name,fn){events[name]=fn;}};
+function make(){return {children:[],disabled:false,checked:false,textContent:'',focus(){doc.activeElement=this;},click(){if(this.onclick)return this.onclick();},appendChild(child){this.children.push(child);}};}
+let state={running:false,sent:0,accepted:0,url:'ws://192.168.1.20:8090',width:720,height:540},fail=false;
+const ctx={document:doc,window:null,setInterval(){},HYPERTIZEN_CAPTURE_TOKEN:'test-token',fetch:async(url,opts)=>{
+ requests.push({url,opts});assert.equal(opts.headers.Authorization,'Bearer test-token');
+ if(fail)return {ok:false,status:500,json:async()=>({error:'Source unavailable'})};
+ if(url.endsWith('/start'))state={...state,running:true,accepted:1};
+ if(url.endsWith('/stop'))state={...state,running:false};
+ return {ok:true,json:async()=>({...state})};
+}};ctx.window=ctx;vm.createContext(ctx);
+for(const file of ['wsClient.js','navigation.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/ui/js/',file),'utf8'),ctx);
+(async()=>{
+ ctx.onload();await new Promise(setImmediate);
+ assert.equal(elements.status.textContent,'Verbunden');assert.equal(elements.ssdpItems.children.length,1);
+ const toggle=elements.enabled;toggle.checked=true;await toggle.onchange({target:toggle});assert(toggle.checked);assert(elements.captureStatus.textContent.includes('1 Bilder bestätigt'));
+ toggle.checked=false;await toggle.onchange({target:toggle});assert(!toggle.checked);assert.equal(elements.captureStatus.textContent,'Capture ausgeschaltet');
+ state={...state,running:true,transport:'wled-udp',sent:123,accepted:0};await vm.runInContext('refresh()',ctx);
+ assert(elements.captureStatus.textContent.includes('123 Farbpakete gesendet'));assert.equal(elements.ssdpDeviceTitle.textContent,'Ausgabe: WLED direkt vom TV');assert(elements.ssdpItems.hidden);
+ state={...state,error:'Capture unavailable'};await vm.runInContext('refresh()',ctx);assert.equal(elements.captureStatus.textContent,'Aufnahme wartet: Capture unavailable');
+ fail=true;toggle.checked=true;await toggle.onchange({target:toggle});assert(!toggle.checked);assert.equal(elements.captureStatus.textContent,'Source unavailable');assert(!toggle.disabled);
+ doc.activeElement=null;assert.doesNotThrow(()=>events.keydown({key:'Enter',preventDefault(){}}));
+ assert(requests.some(r=>r.url.endsWith('/start')&&r.opts.method==='POST'));
+ console.log('PASS helper connection, start/stop, acknowledgement display, failure recovery and remote focus.');
+})().catch(e=>{console.error(e);process.exitCode=1;});
