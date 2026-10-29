@@ -26,5 +26,8 @@ function fixture(enabled,failures){
  const manual=fixture(false,1);manual.api.autoStart();await manual.advance(30000);assert.equal(manual.calls,0);
  await assert.rejects(manual.api.start(),/SDB not ready/);assert(manual.enabled,'failed manual enable must retain user intent');await manual.advance(20000);assert(manual.api.status().running);
  await manual.api.server('ws://192.168.1.30:8090');assert.equal(manual.api.status().url,'ws://192.168.1.30:8090');assert(manual.enabled);
+ const beforeHdr=manual.calls;await manual.api.hdr(true);assert(manual.api.status().hdrEnabled);assert(manual.enabled);assert.equal(manual.calls,beforeHdr+1,'HDR switch must restart running capture');
+ await manual.api.stop();const stoppedCalls=manual.calls;await manual.api.hdr(false);assert(!manual.api.status().hdrEnabled);assert(!manual.enabled);assert.equal(manual.calls,stoppedCalls,'HDR switch must not enable a stopped capture');
+ await assert.rejects(manual.api.hdr('true'),/boolean/);
  console.log('PASS delayed boot readiness, unlimited supervised retry, duplicate-monitor prevention, crash recovery, persistent manual enable and explicit disable.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

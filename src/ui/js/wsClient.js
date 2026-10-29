@@ -14,6 +14,7 @@ function render(status){
     lastStatus=status;
     document.getElementById('status').textContent='Verbunden';
     if(!operation)document.getElementById('enabled').checked=status.enabled===undefined?!!status.running:!!status.enabled;
+    if(!operation)document.getElementById('hdr').checked=!!status.hdrEnabled;
     const direct=status.transport==='wled-udp';
     document.getElementById('ssdpDeviceTitle').textContent=direct?'Ausgabe: WLED direkt vom TV':'HyperHDR: '+status.url;
     document.getElementById('ssdpItems').hidden=direct;
@@ -33,6 +34,12 @@ function open(){
         operation=true;event.target.disabled=true;
         try{const status=await api(event.target.checked?'start':'stop','POST');operation=false;render(status);}
         catch(error){event.target.checked=false;document.getElementById('captureStatus').textContent=error.message;}
+        finally{operation=false;event.target.disabled=false;event.target.focus();}
+    };
+    document.getElementById('hdr').onchange=async function(event){
+        operation=true;event.target.disabled=true;
+        try{const status=await api('hdr','POST',{enabled:event.target.checked});operation=false;render(status);}
+        catch(error){event.target.checked=!!(lastStatus&&lastStatus.hdrEnabled);document.getElementById('captureStatus').textContent=error.message;}
         finally{operation=false;event.target.disabled=false;event.target.focus();}
     };
     const button=document.createElement('button');button.className='ssdpItem';button.textContent='HyperHDR 192.168.1.20:8090';

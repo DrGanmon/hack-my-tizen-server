@@ -2,9 +2,9 @@
 var fs=require('fs'),path=require('path');
 module.exports=function(runSDK){
  var stage='/home/owner/share/tmp/sdk_tools',statusFile='/tmp/hypertizen-capture-status.json',stopFile='/tmp/hypertizen-capture.stop',configFile=stage+'/ht-capture-config.json';
- var config={enabled:false,url:'ws://192.168.1.20:8090'},busy=false,transition=false,lastError='',monitorStarted=false;
+ var config={enabled:false,hdrEnabled:false,url:'ws://192.168.1.20:8090'},busy=false,transition=false,lastError='',monitorStarted=false;
  var auto={attempts:0,consecutiveFailures:0,nextRetryMs:0,lastError:'',lastSuccessUptime:null,events:[]};
- try{var saved=JSON.parse(fs.readFileSync(configFile,'utf8'));if(typeof saved.enabled==='boolean')config.enabled=saved.enabled;if(validUrl(saved.url))config.url=saved.url;}catch(e){}
+ try{var saved=JSON.parse(fs.readFileSync(configFile,'utf8'));if(typeof saved.enabled==='boolean')config.enabled=saved.enabled;if(typeof saved.hdrEnabled==='boolean')config.hdrEnabled=saved.hdrEnabled;if(validUrl(saved.url))config.url=saved.url;}catch(e){}
  function validUrl(value){
   if(typeof value!=='string'||!/^ws:\/\/[0-9.]+:[0-9]+\/?$/.test(value))return false;
   try{var u=new (require('url').URL)(value),p=u.hostname.split('.').map(Number);return p.length===4&&p.every(function(n){return n>=0&&n<=255})&&(p[0]===10||p[0]===192&&p[1]===168||p[0]===172&&p[1]>=16&&p[1]<=31)&&Number(u.port)>0&&Number(u.port)<=65535;}catch(e){return false;}
@@ -19,12 +19,12 @@ module.exports=function(runSDK){
  function status(){
   var result={running:false,sent:0,accepted:0};try{result=JSON.parse(fs.readFileSync(statusFile,'utf8'));}catch(e){}
   result.running=!!result.running&&Number.isInteger(result.pid)&&alive(result.pid);
-  result.enabled=config.enabled;result.url=config.url;
+  result.enabled=config.enabled;result.hdrEnabled=config.hdrEnabled;result.url=config.url;
   result.autostart={monitoring:monitorStarted,attempts:auto.attempts,consecutiveFailures:auto.consecutiveFailures,nextRetryMs:auto.nextRetryMs,lastError:auto.lastError,lastSuccessUptime:auto.lastSuccessUptime,events:auto.events.slice()};
   if(lastError)result.error=lastError;
   return result;
  }
- function stageRunner(){['HyperTizenRunner.dll','HyperTizenRunner.deps.json','HyperTizenRunner.runtimeconfig.json'].forEach(function(name){var source=path.join(__dirname,'../payload',name);if(fs.existsSync(source))fs.writeFileSync(stage+'/'+name,fs.readFileSync(source));});}
+ function stageRunner(){fs.writeFileSync(stage+'/ht-hdr-mode.txt',config.hdrEnabled?'1':'0');['HyperTizenRunner.dll','HyperTizenRunner.deps.json','HyperTizenRunner.runtimeconfig.json'].forEach(function(name){var source=path.join(__dirname,'../payload',name);if(fs.existsSync(source))fs.writeFileSync(stage+'/'+name,fs.readFileSync(source));});}
  async function stop(persist){
   if(persist!==false){config.enabled=false;save();}
   fs.writeFileSync(stopFile,'stop');
@@ -54,6 +54,13 @@ module.exports=function(runSDK){
   try{var was=status().running;if(was)await stop(false);config.url=url;save();if(was)return await start(false);return status();}
   finally{transition=false;}
  }
+ async function hdr(enabled){
+  if(typeof enabled!=='boolean')throw Error('Expected boolean HDR setting');
+  if(config.hdrEnabled===enabled)return status();if(busy||transition)throw Error('Capture startup already in progress');
+  transition=true;
+  try{var was=status().running;if(was)await stop(false);config.hdrEnabled=enabled;save();if(was)return await start(false);return status();}
+  finally{transition=false;}
+ }
  function autoStart(){
   if(monitorStarted)return;monitorStarted=true;event('monitor-started','Persistent capture supervision enabled');
   function schedule(ms){auto.nextRetryMs=ms;setTimeout(tick,ms);}
@@ -71,5 +78,5 @@ module.exports=function(runSDK){
   }
   schedule(4000);
  }
- return {status:status,start:start,stop:stop,server:server,autoStart:autoStart};
+ return {status:status,start:start,stop:stop,server:server,hdr:hdr,autoStart:autoStart};
 };

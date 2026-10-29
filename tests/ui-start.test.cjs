@@ -7,6 +7,7 @@ const ctx={document:doc,window:null,setInterval(){},HYPERTIZEN_CAPTURE_TOKEN:'te
  requests.push({url,opts});assert.equal(opts.headers.Authorization,'Bearer test-token');
  if(fail)return {ok:false,status:500,json:async()=>({error:'Source unavailable'})};
  if(url.endsWith('/start'))state={...state,running:true,accepted:1};
+ if(url.endsWith('/hdr'))state={...state,hdrEnabled:JSON.parse(opts.body).enabled};
  if(url.endsWith('/stop'))state={...state,running:false};
  return {ok:true,json:async()=>({...state})};
 }};ctx.window=ctx;vm.createContext(ctx);
@@ -20,6 +21,8 @@ for(const file of ['wsClient.js','navigation.js'])vm.runInContext(fs.readFileSyn
  assert(elements.captureStatus.textContent.includes('123 Farbpakete gesendet'));assert.equal(elements.ssdpDeviceTitle.textContent,'Ausgabe: WLED direkt vom TV');assert(elements.ssdpItems.hidden);
  state={...state,error:'Capture unavailable'};await vm.runInContext('refresh()',ctx);assert.equal(elements.captureStatus.textContent,'Aufnahme wartet: Capture unavailable');
  state={...state,running:false,enabled:true,error:'SDB not ready'};await vm.runInContext('refresh()',ctx);assert(toggle.checked,'pending autostart must preserve the enabled switch');
+ const hdr=elements.hdr;hdr.checked=true;await hdr.onchange({target:hdr});assert(hdr.checked);assert(!hdr.disabled);
+ fail=true;hdr.checked=false;await hdr.onchange({target:hdr});assert(hdr.checked,'failed HDR update must restore previous switch');
  fail=true;toggle.checked=true;await toggle.onchange({target:toggle});assert(!toggle.checked);assert.equal(elements.captureStatus.textContent,'Source unavailable');assert(!toggle.disabled);
  doc.activeElement=null;assert.doesNotThrow(()=>events.keydown({key:'Enter',preventDefault(){}}));
  assert(requests.some(r=>r.url.endsWith('/start')&&r.opts.method==='POST'));

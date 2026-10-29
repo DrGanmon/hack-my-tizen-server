@@ -6,6 +6,7 @@
   "capture_width": 960,
   "capture_height": 540,
   "capture_enabled": true,
+  "hdr_enabled": false,
   "signing": {
     "author": ".private/signing/author.p12",
     "author_password_file": ".private/signing/author-password.txt",
