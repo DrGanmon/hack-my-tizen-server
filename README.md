@@ -123,6 +123,16 @@ Die Oberfläche zeigt den gespeicherten Einschaltwunsch auch während eines noch
 
 Kleinere native Aufnahmeanforderungen wurden verworfen, weil sie einen Bildausschnitt statt einer zuverlässigen Vollbildverkleinerung lieferten. **960 540 beibehalten.** Die Ausgabeauflösung 64×36 ist davon unabhängig.
 
+## Diagnose: Sprachassistent und Wake Word (in Arbeit)
+
+Ziel ist ein Aktivierungswort direkt auf dem TV mit dessen Mikrofon und Echo-Unterdrückung; Home Assistant übernimmt später Erkennung und Befehle. Der produktive Capture-Weg wird dafür nicht verändert. Alle TV-Tests laufen nur nach ausdrücklicher Freigabe (siehe `AGENTS.md`).
+
+- Mikrofon, TV-Tonreferenz und Echo-Unterdrückung: `docs/AUDIO-MICROPHONE.md`, `docs/AUDIO-CHANNELS.md`, `docs/AUDIO-AEC*.md`.
+- Home-Assistant-Spracherkennung als begrenzter Test: `docs/ASSIST-RECOGNITION-TEST.md`.
+- openWakeWord auf dem TV (eigene TFLite-Laufzeit, Testpaket, Featurekette, Messungen): `docs/WAKE-ON-DEVICE.md`.
+
+TensorFlow Lite, XNNPACK, openWakeWord-Modelle und das openwakeword-Referenzpaket werden nur lokal unter `.local/` geladen bzw. gebaut und nicht im Repository verteilt; Lizenzbedingungen vor einer Weitergabe prüfen.
+
 ## Herkunft
 
 - HyperTizen: <https://github.com/reisxd/HyperTizen> – GPL-3.0, `LICENSE`.
