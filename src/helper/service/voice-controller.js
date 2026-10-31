@@ -22,7 +22,7 @@ module.exports=function(runSDK,launchApp){
  function status(){
   var s={};try{s=JSON.parse(fs.readFileSync(statusFile,'utf8'));}catch(e){}
   return {enabled:config.enabled,running:!!s.running&&Number.isInteger(s.pid)&&alive(s.pid),detector:detectorAlive(),aligned:!!s.aligned,lagMs:s.lagMs,
-   hits:s.hits||0,requests:s.requests||0,failures:s.failures||0,lastError:s.lastError||auto.lastError||'',startedUtc:s.startedUtc||null,settings:settings,
+   hits:s.hits||0,requests:s.requests||0,failures:s.failures||0,overruns:s.overruns||0,lastError:s.lastError||auto.lastError||'',startedUtc:s.startedUtc||null,settings:settings,
    supervision:{monitoring:monitorStarted,attempts:auto.attempts,consecutiveFailures:auto.consecutiveFailures,nextRetryMs:auto.nextRetryMs,events:auto.events.slice()}};
  }
  function haHost(){try{var m=JSON.parse(fs.readFileSync(metaFile,'utf8'));var h=String(m.ha_url||'').replace(/^https?:\/\//,'').split(':')[0];return /^[A-Za-z0-9.-]{1,253}$/.test(h)?h:'';}catch(e){return '';}}
