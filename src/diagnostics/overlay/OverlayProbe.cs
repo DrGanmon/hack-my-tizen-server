@@ -106,10 +106,18 @@ internal static class OverlayProbe {
         for(int i=0;i<waves.Length;i++){double phase=(t*0.8+i/3.0)%1.0;House(waves[i],1.15+phase*1.3);Color(waves[i],24,188,242,(int)(150*(1-phase)));}
         return 1;
     }
+    // --states: cycles the AssistantIcon states (listening, thinking, answering, error), 3 s each.
+    static AssistantIcon icon;static readonly EcoreTaskCallback StatesCallback=StatesTick;static AssistantIcon.State lastState=AssistantIcon.State.Hidden;
+    static readonly AssistantIcon.State[] Sequence={AssistantIcon.State.Listening,AssistantIcon.State.Thinking,AssistantIcon.State.Answering,AssistantIcon.State.Error};
+    private static int StatesTick(IntPtr data){
+        double t=animClock.Elapsed.TotalSeconds;frames++;var next=Sequence[Math.Min(Sequence.Length-1,(int)(t/3))];
+        if(next!=lastState){icon.Set(next,t);lastState=next;Console.WriteLine("STATE "+next+" at_s="+t.ToString("0.0",System.Globalization.CultureInfo.InvariantCulture));Console.Out.Flush();}else icon.Tick(t);
+        return 1;
+    }
     // Diagnostic only: no app launching, source changes, input grab or persistence.
     private static int Main(string[] args) {
-        bool logo=args.Length==1&&args[0]=="--logo";
-        new Thread(()=>{Thread.Sleep(logo?12000:9000);Environment.Exit(124);}){IsBackground=true}.Start();
+        bool logo=args.Length==1&&args[0]=="--logo",states=args.Length==1&&args[0]=="--states";
+        new Thread(()=>{Thread.Sleep(states?16000:logo?12000:9000);Environment.Exit(124);}){IsBackground=true}.Start();
         foreach(var item in new[]{new[]{"libelementary.so.1","elm_win_prop_focus_skip_set","elm_win_input_rect_set"},new[]{"libcapi-ui-efl-util.so.0","efl_util_set_notification_window_level"}}){
             IntPtr lib;if(!NativeLibrary.TryLoad(item[0],out lib)){Console.WriteLine("MISSING_LIBRARY "+item[0]);return 2;}
             for(int i=1;i<item.Length;i++){IntPtr symbol;if(!NativeLibrary.TryGetExport(lib,item[i],out symbol)){Console.WriteLine("MISSING_SYMBOL "+item[i]);return 2;}}
@@ -129,6 +137,11 @@ internal static class OverlayProbe {
         if(level!=0){evas_object_hide(win);return 4;}
         elm_win_layer_set(win,900);evas_object_move(win,0,0);evas_object_resize(win,1920,1080);
         var canvas=evas_object_evas_get(win);if(canvas==IntPtr.Zero)return 5;
+        if(states){
+            icon=new AssistantIcon(canvas,1770,930,46);animClock=System.Diagnostics.Stopwatch.StartNew();StatesTick(IntPtr.Zero);ecore_timer_add(1.0/30,StatesCallback,IntPtr.Zero);
+            evas_object_pass_events_set(win,1);evas_object_show(win);ecore_timer_add(12,QuitCallback,IntPtr.Zero);Console.WriteLine("STATES_SHOWN");Console.Out.Flush();ecore_main_loop_begin();evas_object_hide(win);
+            Console.WriteLine("STATES_CLOSED frames="+frames+" seconds="+animClock.Elapsed.TotalSeconds.ToString("0.0",System.Globalization.CultureInfo.InvariantCulture));return 0;
+        }
         if(logo){DrawLogo(canvas);evas_object_pass_events_set(win,1);evas_object_show(win);ecore_timer_add(6,QuitCallback,IntPtr.Zero);Console.WriteLine("LOGO_SHOWN");Console.Out.Flush();ecore_main_loop_begin();evas_object_hide(win);Console.WriteLine("LOGO_CLOSED frames="+frames+" seconds="+animClock.Elapsed.TotalSeconds.ToString("0.0",System.Globalization.CultureInfo.InvariantCulture));return 0;}
         var box=evas_object_rectangle_add(canvas);evas_object_color_set(box,0,65,100,235);evas_object_move(box,1320,80);evas_object_resize(box,520,140);evas_object_pass_events_set(box,1);evas_object_show(box);
         var label=evas_object_text_add(canvas);evas_object_text_font_set(label,"Sans",30);evas_object_text_text_set(label,"Overlay-Test: 5 Sekunden");evas_object_color_set(label,255,255,255,255);evas_object_move(label,1340,125);evas_object_pass_events_set(label,1);evas_object_show(label);
