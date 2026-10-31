@@ -22,3 +22,12 @@ assert.equal(a.validate({...good,pipeline_name:'<script>x</script>'}).pipeline_n
  fs.rmSync(dir,{recursive:true});
  console.log('PASS assistant config: validation, token only in 0600 file, never in commands, metadata and page without secrets.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+// Voice service settings: duck level bounds and types.
+{
+ const voice=require('../src/helper/service/voice-controller.js')(async()=>'',async()=>'');
+ assert.deepEqual(voice.validSettings({duck:true,duck_ratio:0.3}),{duck:true,duck_ratio:0.3});
+ assert.deepEqual(voice.validSettings({duck:false,duck_ratio:'0.5'}),{duck:false,duck_ratio:0.5});
+ for(const bad of [{duck:'yes',duck_ratio:0.3},{duck:true,duck_ratio:0},{duck:true,duck_ratio:1},{duck:true,duck_ratio:'x'},null])assert.throws(()=>voice.validSettings(bad));
+ assert.equal(voice.status().enabled,false);
+ console.log('PASS voice service settings: duck level 5-90 %, boolean switch, disabled by default.');
+}

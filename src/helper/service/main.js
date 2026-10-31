@@ -6,6 +6,14 @@ var preflight=null;
 var captureToken=fs.readFileSync(path.join(__dirname,'capture-token.txt'),'utf8').trim();
 var capture=require('./capture-controller.js')(runSDK);
 var assistant=require('./assistant.js')(runSDK);
+// Launches only the wake word app through sdbd (same mechanism as open-ui).
+async function launchApp(appId){
+ if(appId!=='org.example.htwake.Probe')throw Error('App not allowed');
+ var client=await sdb.connect({host:'127.0.0.1',timeout:8000});
+ try{return await sdb.exec(client,'shell:0 was_execute '+appId,{timeout:10000});}finally{sdb.close(client);}
+}
+var voice=require('./voice-controller.js')(runSDK,launchApp);
+voice.autoStart();
 capture.autoStart();
 function runSDK(script){
  var id=crypto.randomBytes(8).toString('hex');
@@ -37,7 +45,22 @@ http.createServer(async function(req,res){
   try{
    if(req.method==='GET'){reply(res,200,assistant.status());return;}
    if(req.method==='DELETE'){reply(res,200,await assistant.clear());return;}
-   if(req.method==='POST'){var body='';for await(var part of req){body+=part;if(body.length>4096){reply(res,413,{error:'Too large'});return;}}reply(res,200,await assistant.store(JSON.parse(body)));return;}
+   if(req.method==='POST'){var body='';for await(var part of req){body+=part;if(body.length>4096){reply(res,413,{error:'Too large'});return;}}var meta=await assistant.store(JSON.parse(body));try{await voice.restart();}catch(e){}reply(res,200,meta);return;}
+   reply(res,405,{error:'Method not allowed'});return;
+  }catch(e){reply(res,400,{error:String(e.message||e)});return;}
+ }
+ // Voice service: status, on/off and duck settings (same TV key as the setup page).
+ if(req.url==='/assistant/service'||req.url==='/assistant/settings'){
+  var voiceAuth=req.headers.authorization||'';
+  if(voiceAuth!=='Bearer '+captureToken&&voiceAuth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
+  try{
+   if(req.method==='GET'&&req.url==='/assistant/service'){reply(res,200,voice.status());return;}
+   if(req.method==='POST'){
+    var vbody='';for await(var vpart of req){vbody+=vpart;if(vbody.length>1024){reply(res,413,{error:'Too large'});return;}}var v=JSON.parse(vbody);
+    if(req.url==='/assistant/settings'){reply(res,200,await voice.updateSettings(v));return;}
+    if(typeof v.enabled!=='boolean'){reply(res,400,{error:'Expected boolean enabled'});return;}
+    reply(res,200,v.enabled?await voice.start():await voice.stop());return;
+   }
    reply(res,405,{error:'Method not allowed'});return;
   }catch(e){reply(res,400,{error:String(e.message||e)});return;}
  }

@@ -1,0 +1,73 @@
+'use strict';
+// Supervises the persistent voice service like the capture runner: EchoProbe --service (microphone, AEC,
+// Home Assistant requests, answers) in the SDK context and the wake word app that follows its FIFO.
+// The desired state survives restarts; failures are retried with backoff. Settings are non-secret.
+var fs=require('fs'),path=require('path');
+module.exports=function(runSDK,launchApp){
+ var stage='/home/owner/share/tmp/sdk_tools',statusFile='/tmp/hypertizen-voice-status.json',stopFile='/tmp/hypertizen-voice.stop';
+ var configFile=stage+'/ht-voice-config.json',settingsFile=stage+'/ht-voice-settings.json',heartbeatFile=stage+'/ht-wake-heartbeat.txt',metaFile=stage+'/ht-assistant-meta.json';
+ var APP='org.example.htwake.Probe',config={enabled:false},settings={duck:true,duck_ratio:0.3},busy=false,monitorStarted=false;
+ var auto={attempts:0,consecutiveFailures:0,lastError:'',events:[],nextRetryMs:0};
+ try{var saved=JSON.parse(fs.readFileSync(configFile,'utf8'));if(typeof saved.enabled==='boolean')config.enabled=saved.enabled;}catch(e){}
+ try{settings=validSettings(JSON.parse(fs.readFileSync(settingsFile,'utf8')));}catch(e){}
+ function event(kind,message){auto.events.push({uptimeSeconds:Math.round(process.uptime()),kind:kind,message:String(message||'').slice(-500)});if(auto.events.length>10)auto.events.shift();}
+ function validSettings(s){
+  if(!s||typeof s.duck!=='boolean')throw Error('Expected boolean duck setting');
+  var ratio=Number(s.duck_ratio);if(!(ratio>=0.05&&ratio<=0.9))throw Error('Duck level must be between 5 and 90 percent');
+  return {duck:s.duck,duck_ratio:Math.round(ratio*100)/100};
+ }
+ function alive(pid){try{return /EchoProbe\.dll/.test(fs.readFileSync('/proc/'+pid+'/cmdline','utf8'));}catch(e){return false;}}
+ function detectorAlive(){try{return Date.now()-fs.statSync(heartbeatFile).mtimeMs<20000;}catch(e){return false;}}
+ function status(){
+  var s={};try{s=JSON.parse(fs.readFileSync(statusFile,'utf8'));}catch(e){}
+  return {enabled:config.enabled,running:!!s.running&&Number.isInteger(s.pid)&&alive(s.pid),detector:detectorAlive(),aligned:!!s.aligned,lagMs:s.lagMs,
+   hits:s.hits||0,requests:s.requests||0,failures:s.failures||0,lastError:s.lastError||auto.lastError||'',startedUtc:s.startedUtc||null,settings:settings,
+   supervision:{monitoring:monitorStarted,attempts:auto.attempts,consecutiveFailures:auto.consecutiveFailures,nextRetryMs:auto.nextRetryMs,events:auto.events.slice()}};
+ }
+ function haHost(){try{var m=JSON.parse(fs.readFileSync(metaFile,'utf8'));var h=String(m.ha_url||'').replace(/^https?:\/\//,'').split(':')[0];return /^[A-Za-z0-9.-]{1,253}$/.test(h)?h:'';}catch(e){return '';}}
+ function stagePayload(){
+  ['EchoProbe.dll','EchoProbe.deps.json','EchoProbe.runtimeconfig.json'].forEach(function(name){var source=path.join(__dirname,'../payload',name);if(!fs.existsSync(source))throw Error('Voice service payload missing: '+name);fs.writeFileSync(stage+'/'+name,fs.readFileSync(source));});
+  fs.writeFileSync(settingsFile,JSON.stringify(settings),{mode:0o644});
+ }
+ function wait(ms){return new Promise(function(resolve){setTimeout(resolve,ms);});}
+ async function startService(){
+  stagePayload();try{fs.unlinkSync(stopFile);}catch(e){}
+  // The dotnet process cannot resolve local names itself; the shell passes the address (non-secret).
+  var host=haHost(),address=host?'HT_HA_ADDRESS=$(getent hosts '+host+' | cut -d" " -f1) ':'';
+  await runSDK('rm -f '+stopFile+'; setsid /bin/bash -c \''+address+'exec /usr/bin/dotnet '+stage+'/EchoProbe.dll --service\' </dev/null >'+stage+'/ht-voice-service.log 2>&1 &');
+  for(var n=0;n<60;n++){if(status().running)return;await wait(250);}
+  var message='Voice service did not start';try{message+=': '+fs.readFileSync(stage+'/ht-voice-service.log','utf8').slice(-600);}catch(e){}
+  throw Error(message);
+ }
+ async function startDetector(){await launchApp(APP);for(var n=0;n<40;n++){if(detectorAlive())return;await wait(250);}throw Error('Wake word app did not report a heartbeat');}
+ async function start(persist){
+  if(persist!==false){config.enabled=true;fs.writeFileSync(configFile,JSON.stringify(config));}
+  if(busy)throw Error('Voice service start already in progress');busy=true;
+  try{if(!status().running)await startService();if(!detectorAlive())await startDetector();auto.lastError='';return status();}
+  catch(e){auto.lastError=e.message;throw e;}
+  finally{busy=false;}
+ }
+ async function stop(persist){
+  if(persist!==false){config.enabled=false;fs.writeFileSync(configFile,JSON.stringify(config));}
+  fs.writeFileSync(stopFile,'stop');
+  for(var n=0;n<60;n++){if(!status().running)return status();await wait(250);}
+  throw Error('Voice service did not stop within 15 seconds');
+ }
+ async function restart(){if(!config.enabled)return status();await stop(false);await wait(1500);return await start(false);}
+ async function updateSettings(body){settings=validSettings(body);fs.writeFileSync(settingsFile,JSON.stringify(settings),{mode:0o644});return status();}
+ function autoStart(){
+  if(monitorStarted)return;monitorStarted=true;event('monitor-started','Voice service supervision enabled');
+  function schedule(ms){auto.nextRetryMs=ms;setTimeout(tick,ms);}
+  async function tick(){
+   auto.nextRetryMs=0;
+   if(!config.enabled||busy){schedule(10000);return;}
+   var s=status();if(s.running&&s.detector){auto.consecutiveFailures=0;schedule(10000);return;}
+   auto.attempts++;event('start-attempt',(s.running?'detector':'service')+' attempt '+auto.attempts);
+   try{await start(false);auto.consecutiveFailures=0;event('started','Voice service and detector running');schedule(10000);}
+   catch(e){auto.consecutiveFailures++;event('retry',e.message);schedule(Math.min(60000,10000*Math.pow(2,Math.min(auto.consecutiveFailures-1,3))));}
+  }
+  // Start after the capture runner's own boot attempts.
+  schedule(20000);
+ }
+ return {status:status,start:start,stop:stop,restart:restart,updateSettings:updateSettings,autoStart:autoStart,validSettings:validSettings};
+};
