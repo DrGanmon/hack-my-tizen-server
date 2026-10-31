@@ -1,0 +1,84 @@
+'use strict';
+// Voice assistant configuration served by the helper: Home Assistant URL, long-lived token and pipeline.
+// The token is handed to the SDK user (umask 077) so only the voice process (SDK context) and root can read it;
+// the helper keeps only non-secret metadata. AI provider keys stay inside Home Assistant.
+var fs=require('fs'),path=require('path');
+var DIR='/home/owner/share/tmp/sdk_tools/';
+var SECRET='ht-assistant.json',INCOMING='ht-assistant-incoming.json',META='ht-assistant-meta.json';
+var URL_RE=/^https?:\/\/[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$/,TOKEN_RE=/^[A-Za-z0-9._-]{20,512}$/,PIPELINE_RE=/^[A-Za-z0-9]{1,64}$/;
+
+function validate(body){
+ if(!body||typeof body!=='object')throw new Error('invalid body');
+ var cfg={ha_url:String(body.ha_url||'').replace(/\/+$/,''),token:String(body.token||''),pipeline_id:String(body.pipeline_id||''),pipeline_name:String(body.pipeline_name||'')};
+ if(!URL_RE.test(cfg.ha_url))throw new Error('invalid Home Assistant URL');
+ if(!TOKEN_RE.test(cfg.token))throw new Error('invalid token');
+ if(!PIPELINE_RE.test(cfg.pipeline_id))throw new Error('invalid pipeline');
+ cfg.pipeline_name=cfg.pipeline_name.replace(/[^\w ÄÖÜäöüß().,-]/g,'').slice(0,80);
+ return cfg;
+}
+
+module.exports=function(runSDK,dir){
+ dir=dir||DIR;
+ function status(){
+  try{return JSON.parse(fs.readFileSync(path.join(dir,META),'utf8'));}catch(e){return {configured:false};}
+ }
+ async function store(body){
+  var cfg=validate(body),incoming=path.join(dir,INCOMING);
+  // The helper (app user) cannot write a file only the SDK user can read, so the SDK user copies it at once
+  // into a 0600 file and removes the world-readable hand-over file. The token never appears in a command line.
+  fs.writeFileSync(incoming,JSON.stringify({ha_url:cfg.ha_url,token:cfg.token,pipeline_id:cfg.pipeline_id}),{mode:0o644});
+  var out;
+  try{out=await runSDK("umask 077; cp '"+incoming+"' '"+path.join(dir,SECRET)+".tmp' && mv -f '"+path.join(dir,SECRET)+".tmp' '"+path.join(dir,SECRET)+"' && echo HT_ASSISTANT_STORED; rm -f '"+incoming+"'");}
+  finally{try{fs.unlinkSync(incoming);}catch(e){}}
+  if(String(out).indexOf('HT_ASSISTANT_STORED')<0)throw new Error('token not stored');
+  var meta={configured:true,ha_url:cfg.ha_url,pipeline_id:cfg.pipeline_id,pipeline_name:cfg.pipeline_name,token_hint:'…'+cfg.token.slice(-4),updated:new Date().toISOString()};
+  fs.writeFileSync(path.join(dir,META),JSON.stringify(meta),{mode:0o644});
+  return meta;
+ }
+ async function clear(){
+  await runSDK("rm -f '"+path.join(dir,SECRET)+"'; echo HT_ASSISTANT_CLEARED");
+  try{fs.unlinkSync(path.join(dir,META));}catch(e){}
+  return {configured:false};
+ }
+ return {validate:validate,status:status,store:store,clear:clear,page:page};
+};
+module.exports.validate=validate;
+
+function page(){
+ return '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+ +'<title>TV-Sprachassistent</title><style>'
+ +'body{font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;background:#f4f6f8;color:#1c2833}'
+ +'h1{font-size:1.4rem}fieldset{border:1px solid #c5ced6;border-radius:8px;margin:1rem 0;padding:1rem;background:#fff}'
+ +'label{display:block;margin:.6rem 0 .2rem;font-weight:600}input,select{width:100%;box-sizing:border-box;padding:.5rem;font-size:1rem}'
+ +'button{margin-top:.8rem;padding:.55rem 1rem;font-size:1rem;border:0;border-radius:6px;background:#18bcf2;color:#fff;cursor:pointer}'
+ +'button.secondary{background:#7a8a99}#msg{margin-top:1rem;white-space:pre-wrap}.hint{color:#5d6d7e;font-size:.9rem}</style></head><body>'
+ +'<h1>TV-Sprachassistent: Home Assistant</h1>'
+ +'<p class="hint">Das Aktivierungswort wird direkt auf dem Fernseher erkannt. Erst danach geht die Frage an Home Assistant. Auf dem TV wird nur das Home-Assistant-Token gespeichert; KI-Schlüssel bleiben in Home Assistant.</p>'
+ +'<fieldset><legend>Aktueller Stand</legend><div id="status">wird geladen …</div></fieldset>'
+ +'<fieldset><legend>Home Assistant</legend>'
+ +'<label for="url">Adresse</label><input id="url" value="http://homeassistant.local:8123" autocomplete="off">'
+ +'<label for="token">Langlebiges Zugriffstoken</label><input id="token" type="password" autocomplete="off">'
+ +'<p class="hint">In Home Assistant unter Profil → Sicherheit → Langlebige Zugriffstoken erstellen.</p>'
+ +'<button id="load" type="button">Pipelines laden</button>'
+ +'<label for="pipeline">Sprach-Pipeline</label><select id="pipeline" disabled><option>zuerst laden</option></select></fieldset>'
+ +'<fieldset><legend>Berechtigung am TV</legend><label for="tv">TV-Schlüssel (Capture-Token des HyperTizen-Starthelfers)</label><input id="tv" type="password" autocomplete="off">'
+ +'<button id="save" type="button">Speichern</button> <button id="clear" type="button" class="secondary">Zugang löschen</button></fieldset>'
+ +'<div id="msg"></div><script>'
+ +'var $=function(i){return document.getElementById(i)},pipes=[];'
+ +'function say(t){$("msg").textContent=t}'
+ +'function tvHeaders(){return {"Authorization":"Bearer "+$("tv").value,"Content-Type":"application/json"}}'
+ +'function show(s){var d=$("status");d.textContent=s.configured?("Eingerichtet: "+s.ha_url+" · Pipeline "+(s.pipeline_name||s.pipeline_id)+" · Token "+s.token_hint+" · "+s.updated):"Noch nicht eingerichtet."}'
+ +'function refresh(){if(!$("tv").value){$("status").textContent="TV-Schlüssel eingeben, um den Stand zu sehen.";return}fetch("/assistant/config",{headers:tvHeaders()}).then(function(r){return r.json()}).then(function(s){if(s.error)throw new Error(s.error);show(s);if(s.ha_url)$("url").value=s.ha_url}).catch(function(e){$("status").textContent="Stand nicht abrufbar: "+e.message})}'
+ +'$("load").onclick=function(){say("Verbinde mit Home Assistant …");var u=$("url").value.replace(/\\/+$/,"");var ws;try{ws=new WebSocket(u.replace(/^http/,"ws")+"/api/websocket")}catch(e){say("Adresse ungültig: "+e.message);return}'
+ +'ws.onmessage=function(ev){var m=JSON.parse(ev.data);if(m.type==="auth_required")ws.send(JSON.stringify({type:"auth",access_token:$("token").value}));'
+ +'else if(m.type==="auth_invalid"){say("Token abgelehnt.");ws.close()}else if(m.type==="auth_ok")ws.send(JSON.stringify({id:1,type:"assist_pipeline/pipeline/list"}));'
+ +'else if(m.id===1){ws.close();if(!m.success){say("Pipelines nicht abrufbar.");return}pipes=m.result.pipelines;var sel=$("pipeline");sel.innerHTML="";'
+ +'pipes.forEach(function(p){var o=document.createElement("option");o.value=p.id;o.textContent=p.name+(p.id===m.result.preferred_pipeline?" (bevorzugt)":"")+" · STT "+(p.stt_engine||"–")+" · Agent "+(p.conversation_engine||"–")+" · TTS "+(p.tts_engine||"–");if(p.id===m.result.preferred_pipeline)o.selected=true;sel.appendChild(o)});'
+ +'sel.disabled=false;say(pipes.length+" Pipelines geladen.")}};ws.onerror=function(){say("Keine Verbindung zu Home Assistant.")}};'
+ +'$("save").onclick=function(){var id=$("pipeline").value,p=pipes.filter(function(x){return x.id===id})[0];if(!p){say("Bitte zuerst eine Pipeline laden und wählen.");return}'
+ +'fetch("/assistant/config",{method:"POST",headers:tvHeaders(),body:JSON.stringify({ha_url:$("url").value,token:$("token").value,pipeline_id:p.id,pipeline_name:p.name})})'
+ +'.then(function(r){return r.json()}).then(function(s){if(s.error)throw new Error(s.error);$("token").value="";show(s);say("Gespeichert. Das Token liegt jetzt nur auf dem Fernseher.")}).catch(function(e){say("Nicht gespeichert: "+e.message)})};'
+ +'$("clear").onclick=function(){fetch("/assistant/config",{method:"DELETE",headers:tvHeaders()}).then(function(r){return r.json()}).then(function(s){if(s.error)throw new Error(s.error);show(s);say("Zugang gelöscht.")}).catch(function(e){say("Nicht gelöscht: "+e.message)})};'
+ +'$("tv").onchange=refresh;refresh();'
+ +'</script></body></html>';
+}

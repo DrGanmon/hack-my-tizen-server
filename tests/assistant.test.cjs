@@ -1,0 +1,24 @@
+const fs=require('fs'),path=require('path'),assert=require('assert'),os=require('os'),{execSync}=require('child_process');
+const factory=require('../src/helper/service/assistant.js');
+const dir=fs.mkdtempSync(path.join(process.cwd(),'.local/assistant-test-'))+'/';
+const token='abcDEF0123456789.secret_token-XYZ';const scripts=[];
+const runSDK=async script=>{scripts.push(script);return execSync(script,{shell:'/bin/sh',encoding:'utf8'});};
+const a=factory(runSDK,dir);
+const good={ha_url:'http://192.168.69.182:8123/',token,pipeline_id:'01kg7e3efb2t8kbtme3xvpv6j7',pipeline_name:'Vollständiger lokaler Assistent'};
+assert.equal(a.validate(good).ha_url,'http://192.168.69.182:8123');
+for(const bad of [{...good,ha_url:'http://x/;rm -rf /'},{...good,ha_url:'file:///etc/passwd'},{...good,token:'short'},{...good,token:"a'; rm -rf / #aaaaaaaaaaaaaaaaaaa"},{...good,pipeline_id:'../x'},null])
+ assert.throws(()=>a.validate(bad));
+assert.equal(a.validate({...good,pipeline_name:'<script>x</script>'}).pipeline_name.indexOf('<'),-1);
+(async()=>{
+ const meta=await a.store(good);
+ assert(scripts.every(s=>s.indexOf(token)<0),'token must not appear in a command line');
+ const secret=path.join(dir,'ht-assistant.json');
+ assert.equal(JSON.parse(fs.readFileSync(secret,'utf8')).token,token);
+ assert.equal(fs.statSync(secret).mode&0o777,0o600);
+ assert(!fs.existsSync(path.join(dir,'ht-assistant-incoming.json')));
+ assert.equal(meta.token_hint,'…-XYZ');assert(JSON.stringify(a.status()).indexOf(token)<0);
+ assert(a.page().indexOf(token)<0&&a.page().indexOf('assist_pipeline/pipeline/list')>0);
+ assert.deepEqual(await a.clear(),{configured:false});assert(!fs.existsSync(secret));assert.equal(a.status().configured,false);
+ fs.rmSync(dir,{recursive:true});
+ console.log('PASS assistant config: validation, token only in 0600 file, never in commands, metadata and page without secrets.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -5,6 +5,7 @@ var token=fs.readFileSync(path.join(__dirname,'control-token.txt'),'utf8').trim(
 var preflight=null;
 var captureToken=fs.readFileSync(path.join(__dirname,'capture-token.txt'),'utf8').trim();
 var capture=require('./capture-controller.js')(runSDK);
+var assistant=require('./assistant.js')(runSDK);
 capture.autoStart();
 function runSDK(script){
  var id=crypto.randomBytes(8).toString('hex');
@@ -26,6 +27,20 @@ function runSDK(script){
 function reply(res,code,value){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization,Content-Type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(value));}
 http.createServer(async function(req,res){
  if(req.method==='OPTIONS'){reply(res,204,{});return;}
+ // Voice assistant setup page (static, no secrets) and its configuration API (capture or control token).
+ if(req.method==='GET'&&req.url==='/assistant'){
+  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'});res.end(assistant.page());return;
+ }
+ if(req.url==='/assistant/config'){
+  var assistantAuth=req.headers.authorization||'';
+  if(assistantAuth!=='Bearer '+captureToken&&assistantAuth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
+  try{
+   if(req.method==='GET'){reply(res,200,assistant.status());return;}
+   if(req.method==='DELETE'){reply(res,200,await assistant.clear());return;}
+   if(req.method==='POST'){var body='';for await(var part of req){body+=part;if(body.length>4096){reply(res,413,{error:'Too large'});return;}}reply(res,200,await assistant.store(JSON.parse(body)));return;}
+   reply(res,405,{error:'Method not allowed'});return;
+  }catch(e){reply(res,400,{error:String(e.message||e)});return;}
+ }
  if(req.url.indexOf('/capture/')===0){
   var credential=req.headers.authorization||'';
   if(credential!=='Bearer '+captureToken&&credential!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
