@@ -18,9 +18,14 @@ assert.equal(a.validate({...good,pipeline_name:'<script>x</script>'}).pipeline_n
  assert(!fs.existsSync(path.join(dir,'ht-assistant-incoming.json')));
  assert.equal(meta.token_hint,'…-XYZ');assert(JSON.stringify(a.status()).indexOf(token)<0);
  assert(a.page().indexOf(token)<0&&a.page().indexOf('assist_pipeline/pipeline/list')>0);
+ // Empty token keeps the stored one and only changes the non-secret metadata.
+ const kept=await a.store({ha_url:'http://homeassistant.local:8123',token:'',pipeline_id:'01jc112abpap2mve67m0n8fkxt',pipeline_name:'Zuhause'});
+ assert.equal(JSON.parse(fs.readFileSync(secret,'utf8')).token,token);assert.equal(kept.pipeline_name,'Zuhause');assert.equal(kept.token_hint,'…-XYZ');
+ assert.equal(a.status().ha_url,'http://homeassistant.local:8123');
  assert.deepEqual(await a.clear(),{configured:false});assert(!fs.existsSync(secret));assert.equal(a.status().configured,false);
+ await assert.rejects(a.store({...good,token:''}),/invalid token/);
  fs.rmSync(dir,{recursive:true});
- console.log('PASS assistant config: validation, token only in 0600 file, never in commands, metadata and page without secrets.');
+ console.log('PASS assistant config: validation, token only in 0600 file, never in commands, kept when left empty, metadata and page without secrets.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 // Voice service settings: duck level bounds and types.
 {

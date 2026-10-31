@@ -7,11 +7,11 @@ var DIR='/home/owner/share/tmp/sdk_tools/';
 var SECRET='ht-assistant.json',INCOMING='ht-assistant-incoming.json',META='ht-assistant-meta.json';
 var URL_RE=/^https?:\/\/[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$/,TOKEN_RE=/^[A-Za-z0-9._-]{20,512}$/,PIPELINE_RE=/^[A-Za-z0-9]{1,64}$/;
 
-function validate(body){
+function validate(body,tokenOptional){
  if(!body||typeof body!=='object')throw new Error('invalid body');
  var cfg={ha_url:String(body.ha_url||'').replace(/\/+$/,''),token:String(body.token||''),pipeline_id:String(body.pipeline_id||''),pipeline_name:String(body.pipeline_name||'')};
  if(!URL_RE.test(cfg.ha_url))throw new Error('invalid Home Assistant URL');
- if(!TOKEN_RE.test(cfg.token))throw new Error('invalid token');
+ if(!(tokenOptional&&cfg.token==='')&&!TOKEN_RE.test(cfg.token))throw new Error('invalid token');
  if(!PIPELINE_RE.test(cfg.pipeline_id))throw new Error('invalid pipeline');
  cfg.pipeline_name=cfg.pipeline_name.replace(/[^\w ÄÖÜäöüß().,-]/g,'').slice(0,80);
  return cfg;
@@ -23,7 +23,13 @@ module.exports=function(runSDK,dir){
   try{return JSON.parse(fs.readFileSync(path.join(dir,META),'utf8'));}catch(e){return {configured:false};}
  }
  async function store(body){
-  var cfg=validate(body),incoming=path.join(dir,INCOMING);
+  // An empty token keeps the stored one: only address and pipeline (non-secret metadata) change.
+  var stored=fs.existsSync(path.join(dir,SECRET)),cfg=validate(body,stored),incoming=path.join(dir,INCOMING);
+  if(cfg.token===''){
+   var previous=status();
+   var kept={configured:true,ha_url:cfg.ha_url,pipeline_id:cfg.pipeline_id,pipeline_name:cfg.pipeline_name,token_hint:previous.token_hint||'gespeichert',updated:new Date().toISOString()};
+   fs.writeFileSync(path.join(dir,META),JSON.stringify(kept),{mode:0o644});return kept;
+  }
   // The helper (app user) cannot write a file only the SDK user can read, so the SDK user copies it at once
   // into a 0600 file and removes the world-readable hand-over file. The token never appears in a command line.
   fs.writeFileSync(incoming,JSON.stringify({ha_url:cfg.ha_url,token:cfg.token,pipeline_id:cfg.pipeline_id}),{mode:0o644});
@@ -57,7 +63,7 @@ function page(){
  +'<fieldset><legend>Aktueller Stand</legend><div id="status">wird geladen …</div></fieldset>'
  +'<fieldset><legend>Home Assistant</legend>'
  +'<label for="url">Adresse</label><input id="url" value="http://homeassistant.local:8123" autocomplete="off">'
- +'<label for="token">Langlebiges Zugriffstoken</label><input id="token" type="password" autocomplete="off">'
+ +'<label for="token">Langlebiges Zugriffstoken</label><input id="token" type="password" autocomplete="off" placeholder="leer lassen, um das gespeicherte Token zu behalten">'
  +'<p class="hint">In Home Assistant unter Profil → Sicherheit → Langlebige Zugriffstoken erstellen.</p>'
  +'<button id="load" type="button">Pipelines laden</button>'
  +'<label for="pipeline">Sprach-Pipeline</label><select id="pipeline" disabled><option>zuerst laden</option></select></fieldset>'
@@ -69,22 +75,24 @@ function page(){
  +'<label for="follow">Folgefrage ohne Aktivierungswort</label><select id="follow"><option value="auto" selected>nur wenn der Assistent nachfragt</option><option value="always">nach jeder Antwort kurz zuhören</option><option value="off">aus</option></select>'
  +'<button id="saveDuck" type="button">Einstellungen speichern</button><p class="hint">Der Sprachdienst startet nach dem Einschalten des Fernsehers automatisch und wird überwacht. Das Aktivierungswort wird auf dem TV erkannt; erst danach geht die Frage an Home Assistant. „Okay Nabu, stopp“ beendet eine laufende Antwort oder das Zuhören.</p></fieldset>'
  +'<fieldset><legend>Berechtigung am TV</legend><label for="tv">TV-Schlüssel (Capture-Token des HyperTizen-Starthelfers)</label><input id="tv" type="password" autocomplete="off">'
- +'<button id="save" type="button">Speichern</button> <button id="clear" type="button" class="secondary">Zugang löschen</button></fieldset>'
+ +'<button id="save" type="button">Speichern</button> <button id="clear" type="button" class="secondary">Zugang löschen</button> <button id="forget" type="button" class="secondary">TV-Schlüssel auf diesem Gerät vergessen</button>'
+ +'<p class="hint">Der TV-Schlüssel wird in diesem Browser gespeichert, damit er nicht jedes Mal eingegeben werden muss.</p></fieldset>'
  +'<div id="msg"></div><script>'
  +'var $=function(i){return document.getElementById(i)},pipes=[];'
  +'function say(t){$("msg").textContent=t}'
+ +'function store(k,v){try{if(v)localStorage.setItem(k,v);else localStorage.removeItem(k)}catch(e){}}function load(k){try{return localStorage.getItem(k)||""}catch(e){return ""}}'
  +'function tvHeaders(){return {"Authorization":"Bearer "+$("tv").value,"Content-Type":"application/json"}}'
  +'function show(s){var d=$("status");d.textContent=s.configured?("Eingerichtet: "+s.ha_url+" · Pipeline "+(s.pipeline_name||s.pipeline_id)+" · Token "+s.token_hint+" · "+s.updated):"Noch nicht eingerichtet."}'
- +'function refresh(){if(!$("tv").value){$("status").textContent="TV-Schlüssel eingeben, um den Stand zu sehen.";return}fetch("/assistant/config",{headers:tvHeaders()}).then(function(r){return r.json()}).then(function(s){if(s.error)throw new Error(s.error);show(s);if(s.ha_url)$("url").value=s.ha_url}).catch(function(e){$("status").textContent="Stand nicht abrufbar: "+e.message})}'
- +'$("load").onclick=function(){say("Verbinde mit Home Assistant …");var u=$("url").value.replace(/\\/+$/,"");var ws;try{ws=new WebSocket(u.replace(/^http/,"ws")+"/api/websocket")}catch(e){say("Adresse ungültig: "+e.message);return}'
+ +'function refresh(){if(!$("tv").value){$("status").textContent="TV-Schlüssel eingeben, um den Stand zu sehen.";return}fetch("/assistant/config",{headers:tvHeaders()}).then(function(r){return r.json()}).then(function(s){if(s.error)throw new Error(s.error);store("htTvKey",$("tv").value);show(s);if(s.ha_url)$("url").value=s.ha_url;if(s.configured){$("token").placeholder="gespeichert ("+s.token_hint+") – leer lassen zum Behalten";if(!pipes.length)loadViaTv(s.pipeline_id)}}).catch(function(e){$("status").textContent="Stand nicht abrufbar: "+e.message})}'
+ +'function fill(list,preferred,selected){pipes=list;var sel=$("pipeline");sel.innerHTML="";pipes.forEach(function(p){var o=document.createElement("option");o.value=p.id;o.textContent=p.name+(p.id===preferred?" (bevorzugt)":"")+" · STT "+(p.stt_engine||"–")+" · Agent "+(p.conversation_engine||"–")+" · TTS "+(p.tts_engine||"–");if(p.id===(selected||preferred))o.selected=true;sel.appendChild(o)});sel.disabled=false}'
+ +'function loadViaTv(selected){say("Lade Pipelines über den Fernseher (gespeichertes Token) …");fetch("/assistant/pipelines",{headers:tvHeaders()}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);fill(v.pipelines,v.preferred_pipeline,selected);say(v.pipelines.length+" Pipelines geladen.")}).catch(function(e){say("Pipelines nicht abrufbar: "+e.message)})}'
+ +'$("load").onclick=function(){if(!$("token").value){loadViaTv($("pipeline").value);return}say("Verbinde mit Home Assistant …");var u=$("url").value.replace(/\\/+$/,"");var ws;try{ws=new WebSocket(u.replace(/^http/,"ws")+"/api/websocket")}catch(e){say("Adresse ungültig: "+e.message);return}'
  +'ws.onmessage=function(ev){var m=JSON.parse(ev.data);if(m.type==="auth_required")ws.send(JSON.stringify({type:"auth",access_token:$("token").value}));'
  +'else if(m.type==="auth_invalid"){say("Token abgelehnt.");ws.close()}else if(m.type==="auth_ok")ws.send(JSON.stringify({id:1,type:"assist_pipeline/pipeline/list"}));'
- +'else if(m.id===1){ws.close();if(!m.success){say("Pipelines nicht abrufbar.");return}pipes=m.result.pipelines;var sel=$("pipeline");sel.innerHTML="";'
- +'pipes.forEach(function(p){var o=document.createElement("option");o.value=p.id;o.textContent=p.name+(p.id===m.result.preferred_pipeline?" (bevorzugt)":"")+" · STT "+(p.stt_engine||"–")+" · Agent "+(p.conversation_engine||"–")+" · TTS "+(p.tts_engine||"–");if(p.id===m.result.preferred_pipeline)o.selected=true;sel.appendChild(o)});'
- +'sel.disabled=false;say(pipes.length+" Pipelines geladen.")}};ws.onerror=function(){say("Keine Verbindung zu Home Assistant.")}};'
+ +'else if(m.id===1){ws.close();if(!m.success){say("Pipelines nicht abrufbar.");return}fill(m.result.pipelines,m.result.preferred_pipeline);say(pipes.length+" Pipelines geladen.")}};ws.onerror=function(){say("Keine Verbindung zu Home Assistant.")}};'
  +'$("save").onclick=function(){var id=$("pipeline").value,p=pipes.filter(function(x){return x.id===id})[0];if(!p){say("Bitte zuerst eine Pipeline laden und wählen.");return}'
  +'fetch("/assistant/config",{method:"POST",headers:tvHeaders(),body:JSON.stringify({ha_url:$("url").value,token:$("token").value,pipeline_id:p.id,pipeline_name:p.name})})'
- +'.then(function(r){return r.json()}).then(function(s){if(s.error)throw new Error(s.error);$("token").value="";show(s);say("Gespeichert. Das Token liegt jetzt nur auf dem Fernseher.")}).catch(function(e){say("Nicht gespeichert: "+e.message)})};'
+ +'.then(function(r){return r.json()}).then(function(s){if(s.error)throw new Error(s.error);var neu=!!$("token").value;$("token").value="";show(s);say(neu?"Gespeichert. Das Token liegt jetzt nur auf dem Fernseher.":"Gespeichert (gespeichertes Token beibehalten).")}).catch(function(e){say("Nicht gespeichert: "+e.message)})};'
  +'$("clear").onclick=function(){fetch("/assistant/config",{method:"DELETE",headers:tvHeaders()}).then(function(r){return r.json()}).then(function(s){if(s.error)throw new Error(s.error);show(s);say("Zugang gelöscht.")}).catch(function(e){say("Nicht gelöscht: "+e.message)})};'
  +'function svc(){if(!$("tv").value)return;fetch("/assistant/service",{headers:tvHeaders()}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);'
  +'$("svc").textContent=(v.enabled?"Eingeschaltet":"Ausgeschaltet")+" · Dienst "+(v.running?"läuft":"steht")+" · Erkennung "+(v.detector?"aktiv":"inaktiv")+(v.aligned?" · eingemessen":"")+" · Treffer "+v.hits+" · Anfragen "+v.requests+(v.failures?" · Fehler "+v.failures:"")+(v.lastError?"\\nLetzter Fehler: "+v.lastError:"");'
@@ -92,6 +100,7 @@ function page(){
  +'function service(on){say(on?"Sprachdienst wird gestartet …":"Sprachdienst wird gestoppt …");fetch("/assistant/service",{method:"POST",headers:tvHeaders(),body:JSON.stringify({enabled:on})}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);say(on?"Sprachdienst läuft.":"Sprachdienst gestoppt.");svc()}).catch(function(e){say("Fehler: "+e.message);svc()})}'
  +'$("on").onclick=function(){service(true)};$("off").onclick=function(){service(false)};'
  +'$("saveDuck").onclick=function(){fetch("/assistant/settings",{method:"POST",headers:tvHeaders(),body:JSON.stringify({duck:$("duck").checked,duck_ratio:Number($("ratio").value),follow_up:$("follow").value})}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);say("Einstellungen gespeichert; gelten ab der nächsten Antwort.");svc()}).catch(function(e){say("Nicht gespeichert: "+e.message)})};'
- +'$("tv").onchange=function(){refresh();svc()};refresh();svc();setInterval(svc,5000);'
+ +'$("forget").onclick=function(){store("htTvKey","");$("tv").value="";say("TV-Schlüssel auf diesem Gerät gelöscht.")};'
+ +'$("tv").value=load("htTvKey");$("tv").onchange=function(){refresh();svc()};refresh();svc();setInterval(svc,5000);'
  +'</script></body></html>';
 }

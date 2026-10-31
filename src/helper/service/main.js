@@ -50,11 +50,12 @@ http.createServer(async function(req,res){
   }catch(e){reply(res,400,{error:String(e.message||e)});return;}
  }
  // Voice service: status, on/off and duck settings (same TV key as the setup page).
- if(req.url==='/assistant/service'||req.url==='/assistant/settings'){
+ if(req.url==='/assistant/service'||req.url==='/assistant/settings'||req.url==='/assistant/pipelines'){
   var voiceAuth=req.headers.authorization||'';
   if(voiceAuth!=='Bearer '+captureToken&&voiceAuth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
   try{
    if(req.method==='GET'&&req.url==='/assistant/service'){reply(res,200,voice.status());return;}
+   if(req.method==='GET'&&req.url==='/assistant/pipelines'){reply(res,200,await voice.listPipelines());return;}
    if(req.method==='POST'){
     var vbody='';for await(var vpart of req){vbody+=vpart;if(vbody.length>1024){reply(res,413,{error:'Too large'});return;}}var v=JSON.parse(vbody);
     if(req.url==='/assistant/settings'){reply(res,200,await voice.updateSettings(v));return;}

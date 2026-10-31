@@ -54,6 +54,16 @@ module.exports=function(runSDK,launchApp){
   for(var n=0;n<60;n++){if(!status().running)return status();await wait(250);}
   throw Error('Voice service did not stop within 15 seconds');
  }
+ // Pipeline list for the setup page using the stored token in the SDK context (the browser needs no token).
+ // Uses the staged EchoProbe; it is only staged when missing, never overwritten while the service may run it.
+ async function listPipelines(){
+  if(!fs.existsSync(stage+'/EchoProbe.dll'))stagePayload();
+  var host=haHost(),address=host?'HT_HA_ADDRESS=$(getent hosts '+host+' | cut -d" " -f1) ':'';
+  var out=String(await runSDK(address+'/usr/bin/dotnet '+stage+'/EchoProbe.dll --list-pipelines 2>/dev/null'));
+  var line=out.split('\n').filter(function(l){return l.indexOf('HT_PIPELINES ')===0;})[0];
+  if(!line){var err=out.split('\n').filter(function(l){return l.indexOf('HT_PIPELINES_ERROR')===0;})[0];throw Error(err?err.slice(19):'Pipelines not available');}
+  return JSON.parse(line.slice(13));
+ }
  async function restart(){if(!config.enabled)return status();await stop(false);await wait(1500);return await start(false);}
  async function updateSettings(body){settings=validSettings(body);fs.writeFileSync(settingsFile,JSON.stringify(settings),{mode:0o644});return status();}
  function autoStart(){
@@ -70,5 +80,5 @@ module.exports=function(runSDK,launchApp){
   // Start after the capture runner's own boot attempts.
   schedule(20000);
  }
- return {status:status,start:start,stop:stop,restart:restart,updateSettings:updateSettings,autoStart:autoStart,validSettings:validSettings};
+ return {status:status,start:start,stop:stop,restart:restart,updateSettings:updateSettings,autoStart:autoStart,validSettings:validSettings,listPipelines:listPipelines};
 };
