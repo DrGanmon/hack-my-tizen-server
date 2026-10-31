@@ -25,9 +25,10 @@ assert.equal(a.validate({...good,pipeline_name:'<script>x</script>'}).pipeline_n
 // Voice service settings: duck level bounds and types.
 {
  const voice=require('../src/helper/service/voice-controller.js')(async()=>'',async()=>'');
- assert.deepEqual(voice.validSettings({duck:true,duck_ratio:0.3}),{duck:true,duck_ratio:0.3});
- assert.deepEqual(voice.validSettings({duck:false,duck_ratio:'0.5'}),{duck:false,duck_ratio:0.5});
- for(const bad of [{duck:'yes',duck_ratio:0.3},{duck:true,duck_ratio:0},{duck:true,duck_ratio:1},{duck:true,duck_ratio:'x'},null])assert.throws(()=>voice.validSettings(bad));
+ assert.deepEqual(voice.validSettings({duck:true,duck_ratio:0.3}),{duck:true,duck_ratio:0.3,follow_up:'auto'});
+ assert.equal(voice.validSettings({duck:true,duck_ratio:0.3,follow_up:'always'}).follow_up,'always');
+ assert.deepEqual(voice.validSettings({duck:false,duck_ratio:'0.5',follow_up:'off'}),{duck:false,duck_ratio:0.5,follow_up:'off'});
+ for(const bad of [{duck:'yes',duck_ratio:0.3},{duck:true,duck_ratio:0},{duck:true,duck_ratio:1},{duck:true,duck_ratio:'x'},{duck:true,duck_ratio:0.3,follow_up:'sometimes'},null])assert.throws(()=>voice.validSettings(bad));
  assert.equal(voice.status().enabled,false);
- console.log('PASS voice service settings: duck level 5-90 %, boolean switch, disabled by default.');
+ console.log('PASS voice service settings: duck level 5-90 %, follow-up mode, boolean switch, disabled by default.');
 }

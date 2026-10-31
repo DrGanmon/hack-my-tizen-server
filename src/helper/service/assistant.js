@@ -66,7 +66,8 @@ function page(){
  +'<label><input id="duck" type="checkbox" style="width:auto" checked> Laufende App während der Antwort leiser machen</label>'
  +'<label for="ratio">Lautstärke der laufenden App während der Antwort</label><select id="ratio">'
  +'<option value="0.15">sehr leise (15 %)</option><option value="0.3" selected>leise (30 %)</option><option value="0.5">halb (50 %)</option><option value="0.7">etwas leiser (70 %)</option></select>'
- +'<button id="saveDuck" type="button">Absenkung speichern</button><p class="hint">Der Sprachdienst startet nach dem Einschalten des Fernsehers automatisch und wird überwacht. Das Aktivierungswort wird auf dem TV erkannt; erst danach geht die Frage an Home Assistant.</p></fieldset>'
+ +'<label for="follow">Folgefrage ohne Aktivierungswort</label><select id="follow"><option value="auto" selected>nur wenn der Assistent nachfragt</option><option value="always">nach jeder Antwort kurz zuhören</option><option value="off">aus</option></select>'
+ +'<button id="saveDuck" type="button">Einstellungen speichern</button><p class="hint">Der Sprachdienst startet nach dem Einschalten des Fernsehers automatisch und wird überwacht. Das Aktivierungswort wird auf dem TV erkannt; erst danach geht die Frage an Home Assistant. „Okay Nabu, stopp“ beendet eine laufende Antwort oder das Zuhören.</p></fieldset>'
  +'<fieldset><legend>Berechtigung am TV</legend><label for="tv">TV-Schlüssel (Capture-Token des HyperTizen-Starthelfers)</label><input id="tv" type="password" autocomplete="off">'
  +'<button id="save" type="button">Speichern</button> <button id="clear" type="button" class="secondary">Zugang löschen</button></fieldset>'
  +'<div id="msg"></div><script>'
@@ -87,10 +88,10 @@ function page(){
  +'$("clear").onclick=function(){fetch("/assistant/config",{method:"DELETE",headers:tvHeaders()}).then(function(r){return r.json()}).then(function(s){if(s.error)throw new Error(s.error);show(s);say("Zugang gelöscht.")}).catch(function(e){say("Nicht gelöscht: "+e.message)})};'
  +'function svc(){if(!$("tv").value)return;fetch("/assistant/service",{headers:tvHeaders()}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);'
  +'$("svc").textContent=(v.enabled?"Eingeschaltet":"Ausgeschaltet")+" · Dienst "+(v.running?"läuft":"steht")+" · Erkennung "+(v.detector?"aktiv":"inaktiv")+(v.aligned?" · eingemessen":"")+" · Treffer "+v.hits+" · Anfragen "+v.requests+(v.failures?" · Fehler "+v.failures:"")+(v.lastError?"\\nLetzter Fehler: "+v.lastError:"");'
- +'if(v.settings){$("duck").checked=v.settings.duck;$("ratio").value=String(v.settings.duck_ratio)}}).catch(function(e){$("svc").textContent="Stand nicht abrufbar: "+e.message})}'
+ +'if(v.settings){$("duck").checked=v.settings.duck;$("ratio").value=String(v.settings.duck_ratio);$("follow").value=v.settings.follow_up||"auto"}}).catch(function(e){$("svc").textContent="Stand nicht abrufbar: "+e.message})}'
  +'function service(on){say(on?"Sprachdienst wird gestartet …":"Sprachdienst wird gestoppt …");fetch("/assistant/service",{method:"POST",headers:tvHeaders(),body:JSON.stringify({enabled:on})}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);say(on?"Sprachdienst läuft.":"Sprachdienst gestoppt.");svc()}).catch(function(e){say("Fehler: "+e.message);svc()})}'
  +'$("on").onclick=function(){service(true)};$("off").onclick=function(){service(false)};'
- +'$("saveDuck").onclick=function(){fetch("/assistant/settings",{method:"POST",headers:tvHeaders(),body:JSON.stringify({duck:$("duck").checked,duck_ratio:Number($("ratio").value)})}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);say("Absenkung gespeichert; gilt ab der nächsten Antwort.");svc()}).catch(function(e){say("Nicht gespeichert: "+e.message)})};'
+ +'$("saveDuck").onclick=function(){fetch("/assistant/settings",{method:"POST",headers:tvHeaders(),body:JSON.stringify({duck:$("duck").checked,duck_ratio:Number($("ratio").value),follow_up:$("follow").value})}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);say("Einstellungen gespeichert; gelten ab der nächsten Antwort.");svc()}).catch(function(e){say("Nicht gespeichert: "+e.message)})};'
  +'$("tv").onchange=function(){refresh();svc()};refresh();svc();setInterval(svc,5000);'
  +'</script></body></html>';
 }
