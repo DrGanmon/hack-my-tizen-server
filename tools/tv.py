@@ -37,8 +37,22 @@ def update(helper=True,ui=True):
   upload(ROOT/'dist/HyperTizen-Tizen6-UI.wgt');r=api('install-ui-update')
   if 'install completed' not in r.get('output',''):raise RuntimeError('UI-Installation nicht bestätigt')
  return configure()
+def update_helper():
+ # Helper only: no UI install and no capture profile change; the helper restarts and resumes capture itself.
+ before=api('capture/status');upload(ROOT/'dist/HyperTizen-Starthelfer.wgt')
+ try:r=api('install-helper-update')
+ except (http.client.RemoteDisconnected,ConnectionResetError):r=None
+ if r is not None and 'install completed' not in r.get('output',''):raise RuntimeError('Helper-Installation nicht bestätigt')
+ deadline=time.monotonic()+90
+ while True:
+  try:api('status');break
+  except Exception:
+   if time.monotonic()>deadline:raise
+   time.sleep(2)
+ after=api('capture/status')
+ return {'helper_installed':True,'capture_before':{'pid':before.get('pid'),'connected':before.get('connected')},'capture_after':{'pid':after.get('pid'),'running':after.get('running'),'connected':after.get('connected')}}
 def main():
- p=argparse.ArgumentParser(description='Lokaler TV-Starthelfer; verwendet nur private Einstellungen/Zugriffsschlüssel.');p.add_argument('action',choices=['status','start','stop','configure','update','open-ui']);a=p.parse_args()
- r=configure() if a.action=='configure' else update() if a.action=='update' else api('open-ui') if a.action=='open-ui' else api('capture/'+a.action)
+ p=argparse.ArgumentParser(description='Lokaler TV-Starthelfer; verwendet nur private Einstellungen/Zugriffsschlüssel.');p.add_argument('action',choices=['status','start','stop','configure','update','update-helper','open-ui']);a=p.parse_args()
+ r=configure() if a.action=='configure' else update() if a.action=='update' else update_helper() if a.action=='update-helper' else api('open-ui') if a.action=='open-ui' else api('capture/'+a.action)
  print(redact(json.dumps(r,indent=2,ensure_ascii=False)))
 if __name__=='__main__':main()
