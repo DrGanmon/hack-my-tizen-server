@@ -5,7 +5,7 @@
 var fs=require('fs'),path=require('path');
 module.exports=function(runSDK,launchApp){
  var stage='/home/owner/share/tmp/sdk_tools',statusFile='/tmp/hypertizen-voice-status.json',stopFile='/tmp/hypertizen-voice.stop';
- var configFile=stage+'/ht-voice-config.json',settingsFile=stage+'/ht-voice-settings.json',heartbeatFile=stage+'/ht-wake-heartbeat.txt',metaFile=stage+'/ht-assistant-meta.json';
+ var sharedStopFile=stage+'/ht-voice.stop',configFile=stage+'/ht-voice-config.json',settingsFile=stage+'/ht-voice-settings.json',heartbeatFile=stage+'/ht-wake-heartbeat.txt',metaFile=stage+'/ht-assistant-meta.json';
  var APP='org.example.htwake.Probe',config={enabled:false},settings={duck:true,duck_ratio:0.3,follow_up:'auto'},busy=false,monitorStarted=false;
  var auto={attempts:0,consecutiveFailures:0,lastError:'',events:[],nextRetryMs:0};
  try{var saved=JSON.parse(fs.readFileSync(configFile,'utf8'));if(typeof saved.enabled==='boolean')config.enabled=saved.enabled;}catch(e){}
@@ -32,10 +32,10 @@ module.exports=function(runSDK,launchApp){
  }
  function wait(ms){return new Promise(function(resolve){setTimeout(resolve,ms);});}
  async function startService(){
-  stagePayload();try{fs.unlinkSync(stopFile);}catch(e){}
+  stagePayload();[stopFile,sharedStopFile].forEach(function(f){try{fs.unlinkSync(f);}catch(e){}});
   // The dotnet process cannot resolve local names itself; the shell passes the address (non-secret).
   var host=haHost(),address=host?'HT_HA_ADDRESS=$(getent hosts '+host+' | cut -d" " -f1) ':'';
-  await runSDK('rm -f '+stopFile+'; setsid /bin/bash -c \''+address+'exec /usr/bin/dotnet '+stage+'/EchoProbe.dll --service\' </dev/null >'+stage+'/ht-voice-service.log 2>&1 &');
+  await runSDK('rm -f '+stopFile+' '+sharedStopFile+'; setsid /bin/bash -c \''+address+'exec /usr/bin/dotnet '+stage+'/EchoProbe.dll --service\' </dev/null >'+stage+'/ht-voice-service.log 2>&1 &');
   for(var n=0;n<60;n++){if(status().running)return;await wait(250);}
   var message='Voice service did not start';try{message+=': '+fs.readFileSync(stage+'/ht-voice-service.log','utf8').slice(-600);}catch(e){}
   throw Error(message);
@@ -50,8 +50,10 @@ module.exports=function(runSDK,launchApp){
  }
  async function stop(persist){
   if(persist!==false){config.enabled=false;fs.writeFileSync(configFile,JSON.stringify(config));}
-  fs.writeFileSync(stopFile,'stop');
-  for(var n=0;n<60;n++){if(!status().running)return status();await wait(250);}
+  // Both stop files: the service checks /tmp, the wake word app only sees sdk_tools. A stale heartbeat must not
+  // make the next start believe the old detector is still alive.
+  fs.writeFileSync(stopFile,'stop');fs.writeFileSync(sharedStopFile,'stop');
+  for(var n=0;n<60;n++){if(!status().running){await wait(2500);try{fs.unlinkSync(heartbeatFile);}catch(e){}return status();}await wait(250);}
   throw Error('Voice service did not stop within 15 seconds');
  }
  // Pipeline list for the setup page using the stored token in the SDK context (the browser needs no token).
