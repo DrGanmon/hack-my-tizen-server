@@ -92,7 +92,12 @@ kann sie nach dem Speichern nicht mehr lesen, gibt sie also auch nie über eine 
 | POST | `/events` | `{type, data}` – Ereignis veröffentlichen (Typ beginnt mit der eigenen Plugin-ID) |
 | POST | `/overlay/state` | Sprachsymbol: `{state: hidden|listening|thinking|answering|error}` |
 | POST | `/overlay/card` | Infokarte: `{title, text, icon, seconds}` |
-| POST | `/overlay/panel` | Bild-Panel: `{id, title, subtitle, mjpeg:{url, credentials}, seconds}` / `{id, hide:true}` |
+| POST | `/overlay/panel` | Bild-Panel: `{id, title, subtitle, icon, seconds, mjpeg:{url, auth:{type: basic|bearer, user?, secret}}}` / `{id, hide:true}` |
+
+Der Overlay-Kern ist ein Kernprozess des Servers (gleiche Überwachung, eigenes Token, ID `overlay`). Er holt die
+geprüften Befehle per `GET /hmt/v1/core/overlay/commands?since=<n>&wait=<s>`; diese Route ist nur mit dem
+Kern-Token erlaubt, Plugin-Routen umgekehrt nicht. Befehle (einschließlich Zugangsdaten eines Panels) liegen höchstens
+60 s im Speicher des Servers und werden nirgends geschrieben.
 
 ## Verwaltungs-API (Browser/Werkzeuge → Server, TV-Schlüssel)
 
@@ -105,6 +110,7 @@ kann sie nach dem Speichern nicht mehr lesen, gibt sie also auch nie über eine 
 | GET/POST | `/plugins/<id>/settings` | Einstellungen lesen/setzen (fehlende Felder bleiben) |
 | POST | `/plugins/<id>/secrets` | Geheimnis setzen (wird nie zurückgegeben) |
 | POST | `/plugins/<id>/actions/<name>` | deklarierte Aktion auslösen (als Ereignis an das Plugin) |
+| POST | `/overlay/state|card|panel` | Overlay-Test mit denselben Prüfungen wie für Plugins |
 
 ## Etappen
 

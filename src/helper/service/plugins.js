@@ -92,6 +92,8 @@ function quote(s){return "'"+String(s).replace(/'/g,"'\\''")+"'";}
 
 module.exports=function(opts){
  var root=opts.dir,publicKey=opts.publicKey,runSDK=opts.runSDK,now=opts.now||Date.now,server=opts.server||'http://127.0.0.1:8097';
+ // Core processes belong to the server (overlay): always on, own directory, same supervision and token scheme.
+ var core=(opts.core||[]).filter(function(c){return c&&ID_RE.test(c.id)&&c.dir&&Array.isArray(c.run);});
  var pluginsDir=path.join(root,'plugins'),settingsDir=path.join(root,'settings'),secretsDir=path.join(root,'secrets'),runDir=path.join(root,'run'),stateFile=path.join(root,'state.json');
  [root,pluginsDir,settingsDir,runDir].forEach(function(d){try{fs.mkdirSync(d,{recursive:true,mode:0o777});fs.chmodSync(d,0o777);}catch(e){}});
  var state={plugins:{}};try{state=JSON.parse(fs.readFileSync(stateFile,'utf8'));if(!isObject(state.plugins))state={plugins:{}};}catch(e){}
@@ -126,7 +128,7 @@ module.exports=function(opts){
  }
  // ---- Processes ----
  async function startProcess(id,p){
-  var k=key(id,p.name),token=crypto.randomBytes(24).toString('hex'),dir=path.join(pluginsDir,id);
+  var k=key(id,p.name),token=crypto.randomBytes(24).toString('hex'),coreEntry=core.filter(function(c){return c.id===id;})[0],dir=coreEntry?coreEntry.dir:path.join(pluginsDir,id);
   var tokenFile=path.join(secretsDir,id,'.token-'+p.name),handover=path.join(runDir,'token-'+crypto.randomBytes(8).toString('hex')),log=path.join(runDir,id+'-'+p.name+'.log');
   fs.writeFileSync(handover,token,{mode:0o644});
   var program=p.run[0]==='dotnet'?'/usr/bin/dotnet':quote(path.join(dir,p.run[0]));
@@ -136,7 +138,7 @@ module.exports=function(opts){
   try{out=await runSDK('umask 077; mkdir -p '+quote(path.join(secretsDir,id))+' && cp '+quote(handover)+' '+quote(tokenFile)+'; rm -f '+quote(handover)+'; umask 022; cd '+quote(dir)+' && '+env+' setsid '+program+(args?' '+args:'')+' </dev/null >'+quote(log)+' 2>&1 & echo HMT_PID=$!');}
   finally{try{fs.unlinkSync(handover);}catch(e){}}
   var m=/HMT_PID=([0-9]+)/.exec(String(out));if(!m)throw Error('process '+k+' did not start');
-  Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});tokens[token]={id:id,name:p.name,key:k};
+  Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});tokens[token]={id:id,name:p.name,key:k,core:!!coreEntry};
   var r=procs[k]=procs[k]||{failures:0};r.pid=Number(m[1]);r.started=now();r.registered=null;r.heartbeat=null;r.status=null;r.next=0;
   return r;
  }
@@ -153,21 +155,23 @@ module.exports=function(opts){
  function tick(){if(!running)running=pass().finally(function(){running=null;});return running;}
  async function pass(){
   {
+   for(var c of core)await supervise(c.id,{name:c.id,run:c.run,restart:'always',heartbeat:c.heartbeat||60});
    for(var id of Object.keys(state.plugins)){
     var info=state.plugins[id],m=manifest(id);if(!m||!info.enabled)continue;
     var missing=(m.depends||[]).filter(function(d){return !(state.plugins[d]&&state.plugins[d].enabled&&manifest(d));});
     info.blocked=missing.length?'missing '+missing.join(','):null;if(missing.length)continue;
-    for(var p of (m.processes||[])){
-     var k=key(id,p.name),r=procs[k],t=now();
-     var silent=r&&r.pid&&p.heartbeat&&t-(r.heartbeat||r.registered||r.started)>p.heartbeat*1000;
-     if(r&&r.pid&&alive(r.pid)&&!silent)continue;
-     if(r&&r.pid){publish('core','process.lost',{process:p.name,reason:silent?'heartbeat':'exited'},id);if(silent)await stopProcess(id,p.name);r.pid=null;r.failures++;r.next=t+Math.min(60000,5000*Math.pow(2,Math.min(r.failures-1,4)));}
-     if(r&&r.started&&p.restart==='never')continue;
-     if(r&&t<r.next)continue;
-     try{await startProcess(id,p);}catch(e){r=procs[k]=procs[k]||{failures:0};r.failures++;r.error=e.message;r.next=t+Math.min(60000,5000*Math.pow(2,Math.min(r.failures-1,4)));}
-    }
+    for(var p of (m.processes||[]))await supervise(id,p);
    }
   }
+ }
+ async function supervise(id,p){
+     var k=key(id,p.name),r=procs[k],t=now();
+     var silent=r&&r.pid&&p.heartbeat&&t-(r.heartbeat||r.registered||r.started)>p.heartbeat*1000;
+     if(r&&r.pid&&alive(r.pid)&&!silent)return;
+     if(r&&r.pid){publish('core','process.lost',{process:p.name,reason:silent?'heartbeat':'exited'},id);if(silent)await stopProcess(id,p.name);r.pid=null;r.failures++;r.next=t+Math.min(60000,5000*Math.pow(2,Math.min(r.failures-1,4)));}
+     if(r&&r.started&&p.restart==='never')return;
+     if(r&&t<r.next)return;
+     try{await startProcess(id,p);}catch(e){r=procs[k]=procs[k]||{failures:0};r.failures++;r.error=e.message;r.next=t+Math.min(60000,5000*Math.pow(2,Math.min(r.failures-1,4)));}
  }
  // ---- Install / remove ----
  async function install(buf){
@@ -202,13 +206,43 @@ module.exports=function(opts){
     processes:(m.processes||[]).map(function(p){var r=procs[key(id,p.name)]||{};return {name:p.name,pid:r.pid||null,running:!!(r.pid&&alive(r.pid)),registered:r.registered?new Date(r.registered).toISOString():null,heartbeat:r.heartbeat?new Date(r.heartbeat).toISOString():null,status:r.status||null,failures:r.failures||0,error:r.error||null};})};
   });
  }
+ // ---- Overlay commands (validated here, delivered to the overlay core by long-poll) ----
+ var ICONS=['info','lock','unlock','fish','washer','dryer','dishwasher','oven','bell','alarm','warning','water','package','vacuum','door','trash'];
+ var STATES=['hidden','listening','thinking','answering','error'],overlayQueue=[],overlaySeq=0,overlayWaiters=[];
+ function text(v,max,name,required){if(v===undefined||v===null)v='';if(typeof v!=='string'||v.length>max||/[\u0000-\u001f]/.test(v)||(required&&!v))fail(name+' invalid');return v;}
+ function overlayCommand(kind,body,source){
+  if(!isObject(body))fail('body');var d;
+  if(kind==='state'){if(STATES.indexOf(body.state)<0)fail('state invalid');d={state:body.state};}
+  else if(kind==='card'){d={title:text(body.title,60,'title',true),text:text(body.text,100,'text'),icon:ICONS.indexOf(body.icon)>=0?body.icon:'info',seconds:body.seconds===undefined?8:Number(body.seconds)};if(!(Number.isInteger(d.seconds)&&d.seconds>=3&&d.seconds<=60))fail('seconds 3-60');}
+  else if(kind==='panel'){
+   var id=String(body.id||'');if(!/^[a-z0-9-]{1,32}$/.test(id))fail('panel id invalid');
+   if(body.hide===true)d={id:id,hide:true};
+   else{
+    var m=body.mjpeg;if(!isObject(m)||typeof m.url!=='string'||!/^https?:\/\/[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?\/[A-Za-z0-9._~\/?&=%-]{0,400}$/.test(m.url))fail('mjpeg url invalid');
+    var auth=null;if(m.auth!==undefined){var a=m.auth;if(!isObject(a)||['basic','bearer'].indexOf(a.type)<0)fail('auth invalid');auth={type:a.type,user:a.type==='basic'?text(a.user,64,'user',true):undefined,secret:text(a.secret,1024,'secret',true)};}
+    d={id:id,title:text(body.title,60,'title',true),subtitle:text(body.subtitle,100,'subtitle'),icon:ICONS.indexOf(body.icon)>=0?body.icon:'bell',seconds:body.seconds===undefined?60:Number(body.seconds),mjpeg:{url:m.url,auth:auth}};
+    if(!(Number.isInteger(d.seconds)&&d.seconds>=5&&d.seconds<=300))fail('seconds 5-300');
+   }
+  }else fail('unknown overlay command');
+  // Commands are kept briefly in memory only (credentials included) and never written anywhere.
+  var c={seq:++overlaySeq,kind:kind,source:source,data:d,time:now()};overlayQueue.push(c);while(overlayQueue.length>50||overlayQueue.length&&now()-overlayQueue[0].time>60000)overlayQueue.shift();
+  var ready=overlayWaiters;overlayWaiters=[];ready.forEach(function(w){w();});
+  var r=procs[key('overlay','overlay')];return {queued:true,seq:c.seq,overlay:!!(r&&r.registered&&r.pid)};
+ }
  // ---- HTTP: runtime API (/hmt/v1/*, process token) ----
  function caller(req){var a=String(req.headers.authorization||'');var t=a.indexOf('Bearer ')===0?a.slice(7):'';return Object.prototype.hasOwnProperty.call(tokens,t)?tokens[t]:null;}
- async function runtime(req,url,body,overlay){
+ async function runtime(req,url,body){
   var who=caller(req);if(!who){var e=new Error('Unauthorized');e.status=401;throw e;}
   var r=procs[who.key];
-  if(req.method==='POST'&&url==='/hmt/v1/register'){if(!isObject(body))fail('body');r.registered=now();r.heartbeat=now();r.failures=0;r.version=String(body.version||'').slice(0,20);r.capabilities=Array.isArray(body.capabilities)?body.capabilities.slice(0,16).map(String):[];publish(who.id,who.id+'.registered',{process:who.name});return {ok:true,plugin:who.id,process:who.name,settings:getSettings(who.id),since:seq};}
+  if(req.method==='POST'&&url==='/hmt/v1/register'){if(!isObject(body))fail('body');r.registered=now();r.heartbeat=now();r.failures=0;r.version=String(body.version||'').slice(0,20);r.capabilities=Array.isArray(body.capabilities)?body.capabilities.slice(0,16).map(String):[];publish(who.id,who.id+'.registered',{process:who.name});return who.core?{ok:true,core:who.id,since:seq,overlaySince:overlaySeq}:{ok:true,plugin:who.id,process:who.name,settings:getSettings(who.id),since:seq};}
   if(req.method==='POST'&&url==='/hmt/v1/heartbeat'){var s=JSON.stringify(body&&body.status!==undefined?body.status:null);if(s.length>4096)fail('status too large');r.heartbeat=now();r.status=JSON.parse(s);return {ok:true};}
+  // Overlay core: long-poll for the commands plugins queued.
+  var oc=/^\/hmt\/v1\/core\/overlay\/commands\?since=([0-9]{1,12})(?:&wait=([0-9]{1,2}))?$/.exec(url);
+  if(req.method==='GET'&&oc){if(!who.core||who.id!=='overlay'){var f=new Error('Forbidden');f.status=403;throw f;}
+   var osince=Number(oc[1]),owait=Math.min(Number(oc[2]||0),30)*1000,pending=function(){return overlayQueue.filter(function(c){return c.seq>osince;});};
+   if(!pending().length&&owait>0)await new Promise(function(resolve){var timer=setTimeout(done,owait);function done(){clearTimeout(timer);resolve();}overlayWaiters.push(done);});
+   return {commands:pending().map(function(c){return {seq:c.seq,kind:c.kind,source:c.source,data:c.data};}),last:overlaySeq};}
+  if(who.core){var f2=new Error('Forbidden');f2.status=403;throw f2;}
   if(req.method==='GET'&&url==='/hmt/v1/settings')return getSettings(who.id);
   if(req.method==='POST'&&url==='/hmt/v1/events'){if(!isObject(body)||typeof body.type!=='string'||body.type.indexOf(who.id+'.')!==0||body.type.length>64)fail('event type must start with the plugin id');var d=JSON.stringify(body.data===undefined?null:body.data);if(d.length>8192)fail('event too large');return publish(who.id,body.type,JSON.parse(d),null);}
   var m=/^\/hmt\/v1\/events\?since=([0-9]{1,12})(?:&wait=([0-9]{1,2}))?$/.exec(url);
@@ -216,12 +250,14 @@ module.exports=function(opts){
    if(!found.length&&wait>0)await new Promise(function(resolve){var timer=setTimeout(done,wait);function done(){clearTimeout(timer);resolve();}waiters.push(done);});
    return {events:eventsFor(who.id,since),last:seq};}
   var o=/^\/hmt\/v1\/overlay\/(state|card|panel)$/.exec(url);
-  if(req.method==='POST'&&o){if(!overlay)fail('overlay not available');return await overlay(o[1],body,who.id);}
+  if(req.method==='POST'&&o)return overlayCommand(o[1],body,who.id);
   var e2=new Error('Not found');e2.status=404;throw e2;
  }
  // ---- HTTP: admin API (/plugins*, TV key checked by the caller) ----
  async function admin(req,url,body){
-  if(req.method==='GET'&&url==='/plugins')return {plugins:list(),api:API};
+  if(req.method==='GET'&&url==='/plugins')return {plugins:list(),api:API,core:core.map(function(c){var r=procs[key(c.id,c.id)]||{};return {id:c.id,pid:r.pid||null,running:!!(r.pid&&alive(r.pid)),registered:r.registered?new Date(r.registered).toISOString():null,heartbeat:r.heartbeat?new Date(r.heartbeat).toISOString():null,failures:r.failures||0};})};
+  // Overlay test from the setup page or tools (TV key): same validation as for plugins.
+  var ot=/^\/overlay\/(state|card|panel)$/.exec(url);if(req.method==='POST'&&ot)return overlayCommand(ot[1],body,'core');
   if(req.method==='POST'&&url==='/plugins/install')return await install(body);
   var m=/^\/plugins\/([a-z][a-z0-9-]{1,31})(\/(enable|disable|settings|secrets|actions\/([a-z][a-z0-9_-]{0,31})))?$/.exec(url);if(!m){var e=new Error('Not found');e.status=404;throw e;}
   var id=m[1],what=m[3];
@@ -236,7 +272,7 @@ module.exports=function(opts){
  }
  var timer=null;
  function autoStart(intervalMs){if(timer)return;timer=setInterval(function(){tick().catch(function(){});},intervalMs||5000);setTimeout(function(){tick().catch(function(){});},1000);}
- return {install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
+ return {overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
   _tokens:tokens,_procs:procs};
 };
 module.exports.parsePackage=parsePackage;

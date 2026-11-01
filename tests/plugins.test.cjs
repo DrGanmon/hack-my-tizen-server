@@ -60,13 +60,30 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  await p.admin({method:'POST'},'/plugins/demo/actions/test',{x:1});
  const got=await waiting;assert(got.events.some(e=>e.type==='action'&&e.data.name==='test'),'action delivered by long-poll');
  await assert.rejects(p.admin({method:'POST'},'/plugins/demo/actions/nope',{}),/unknown action/);
- await assert.rejects(p.runtime(req('POST'),'/hmt/v1/overlay/card',{title:'x'}),/overlay not available/);
+ assert.deepEqual(await p.runtime(req('POST'),'/hmt/v1/overlay/card',{title:'x'}).then(r=>[r.queued,r.overlay]),[true,false],'queued, no overlay core in this instance');
+ await assert.rejects(p.runtime(req('GET'),'/hmt/v1/core/overlay/commands?since=0'),/Forbidden/,'plugins cannot read overlay commands');
  // Heartbeat timeout: the silent process is restarted (after backoff) with a new token.
  const firstPid=proc.pid;clock+=31000;await p.tick();assert.equal(p._procs['demo/main'].failures,1);clock+=6000;await p.tick();
  assert(p._procs['demo/main'].pid&&p._procs['demo/main'].pid!==firstPid,'restarted');await assert.rejects(p.runtime(req('GET'),'/hmt/v1/settings'),/Unauthorized/,'old token revoked');
  // Disable and uninstall stop the process and remove files, settings and secrets.
  await p.admin({method:'POST'},'/plugins/demo/disable',{});assert.equal(p._procs['demo/main'].pid,null);
  await p.admin({method:'DELETE'},'/plugins/demo');assert(!fs.existsSync(path.join(dir,'plugins/demo'))&&!fs.existsSync(path.join(dir,'secrets/demo'))&&p.list().length===0);
+ // Overlay core: a server-owned process registers as core, receives validated commands queued by plugins.
+ const coreDir=path.join(dir,'core-overlay');fs.mkdirSync(coreDir,{recursive:true});fs.writeFileSync(path.join(coreDir,'core.sh'),'#!/bin/sh\nsleep 30\n',{mode:0o755});
+ const q=core({dir:path.join(dir,'second'),publicKey:keys.publicKey,runSDK,now:()=>clock,core:[{id:'overlay',dir:coreDir,run:['core.sh'],heartbeat:60}]});
+ await q.tick();const coreToken=fs.readFileSync(path.join(dir,'second/secrets/overlay/.token-overlay'),'utf8');
+ const creq=(method)=>({method,headers:{authorization:'Bearer '+coreToken}});
+ const creg=await q.runtime(creq('POST'),'/hmt/v1/register',{version:'1.0.0'});assert.equal(creg.core,'overlay');
+ await assert.rejects(q.runtime(creq('GET'),'/hmt/v1/settings'),/Forbidden/,'core token only for core routes');
+ const poll=q.runtime(creq('GET'),'/hmt/v1/core/overlay/commands?since='+creg.overlaySince+'&wait=5');
+ assert.equal((await q.admin({method:'POST'},'/overlay/card',{title:'Test',text:'Hallo',icon:'trash',seconds:5})).overlay,true);
+ const cmds=await poll;assert.deepEqual(cmds.commands.map(c=>[c.kind,c.data.title,c.data.icon]),[['card','Test','trash']]);
+ const panel={id:'doorbell',title:'Es klingelt',mjpeg:{url:'http://192.168.1.5:1984/api/stream.mjpeg?src=haustuer_tv',auth:{type:'basic',user:'tv',secret:'pw-123456'}},seconds:60};
+ assert.equal((await q.admin({method:'POST'},'/overlay/panel',panel)).queued,true);
+ for(const [kind,bad] of [['card',{title:''}],['card',{title:'x',seconds:1}],['state',{state:'dance'}],['panel',{id:'x',title:'t',mjpeg:{url:'file:///etc/passwd'}}],['panel',{id:'Bad id',hide:true}],['panel',{...panel,mjpeg:{...panel.mjpeg,auth:{type:'digest',secret:'x'}}}],['nope',{}]])
+  await assert.rejects(q.admin({method:'POST'},'/overlay/'+kind,bad));
+ assert.equal(q.list().length,0);assert.equal((await q.admin({method:'GET'},'/plugins')).core[0].id,'overlay');
+ await runSDK('kill '+q._procs['overlay/overlay'].pid+' 2>/dev/null; true');
  fs.rmSync(dir,{recursive:true,force:true});
- console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall.');
+ console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall, overlay core with validated command queue.');
 })().catch(e=>{console.error(e);fs.rmSync(dir,{recursive:true,force:true});process.exitCode=1;});

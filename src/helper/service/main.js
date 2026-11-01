@@ -15,7 +15,10 @@ async function launchApp(appId){
 var voice=require('./voice-controller.js')(runSDK,launchApp);
 // hack-my-tizen plugin core (docs/ARCHITECTURE.md). Without the bundled public key no package can be installed.
 var pluginKey=null;try{pluginKey=crypto.createPublicKey(fs.readFileSync(path.join(__dirname,'plugin-signing.pub')));}catch(e){}
-var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',publicKey:pluginKey,runSDK:runSDK});
+// Overlay core (server-owned process): staged from the payload into the SDK area whenever its files changed.
+var overlayDir='/home/owner/share/tmp/sdk_tools/hmt/core/overlay';
+try{fs.mkdirSync(overlayDir,{recursive:true,mode:0o777});['OverlayCore.dll','OverlayCore.deps.json','OverlayCore.runtimeconfig.json'].forEach(function(n){var src=path.join(__dirname,'../payload',n),dst=path.join(overlayDir,n);var data=fs.readFileSync(src);var same=false;try{same=fs.readFileSync(dst).equals(data);}catch(e){}if(!same)fs.writeFileSync(dst,data,{mode:0o644});});}catch(e){}
+var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',publicKey:pluginKey,runSDK:runSDK,core:fs.existsSync(path.join(overlayDir,'OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60}]:[]});
 plugins.autoStart(5000);
 function readBody(req,limit,raw){return new Promise(function(resolve,reject){var parts=[],size=0;req.on('data',function(c){size+=c.length;if(size>limit){reject(Object.assign(new Error('Too large'),{status:413}));req.destroy();return;}parts.push(c);});req.on('end',function(){var b=Buffer.concat(parts);if(raw){resolve(b);return;}if(!b.length){resolve(null);return;}try{resolve(JSON.parse(b.toString('utf8')));}catch(e){reject(Object.assign(new Error('Invalid JSON'),{status:400}));}});req.on('error',reject);});}
 voice.autoStart();
@@ -42,12 +45,12 @@ http.createServer(async function(req,res){
  if(req.method==='OPTIONS'){reply(res,204,{});return;}
  // Plugin runtime API: authenticated by the per-process token the supervisor handed to the plugin.
  if(req.url.indexOf('/hmt/v1/')===0){
-  try{var rbody=req.method==='POST'?await readBody(req,65536,false):null;reply(res,200,await plugins.runtime(req,req.url,rbody,null));}
+  try{var rbody=req.method==='POST'?await readBody(req,65536,false):null;reply(res,200,await plugins.runtime(req,req.url,rbody));}
   catch(e){reply(res,e.status||500,{error:String(e.message||e)});}
   return;
  }
  // Plugin administration (TV key): list, install signed packages, enable/disable, settings, secrets, actions.
- if(req.url==='/plugins'||req.url.indexOf('/plugins/')===0){
+ if(req.url==='/plugins'||req.url.indexOf('/plugins/')===0||req.url.indexOf('/overlay/')===0){
   var pauth=req.headers.authorization||'';
   if(pauth!=='Bearer '+captureToken&&pauth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
   try{var install=req.url==='/plugins/install';var pbody=req.method==='POST'?await readBody(req,install?48*1024*1024:65536,install):null;reply(res,200,await plugins.admin(req,req.url,pbody));}

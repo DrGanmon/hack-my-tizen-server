@@ -11,7 +11,7 @@ def main():
   dst=stage/name
   if dst.exists():shutil.rmtree(dst)
   shutil.copytree(ROOT/'src'/src,dst)
- build_specs=[('src/runner/HyperTizenRunner.csproj','runner'),('src/optional-root/SamsungTvArchiveRoot.csproj','archive-root'),('src/optional-root/SamsungTvRootAgent.csproj','root-agent'),('src/diagnostics/echo/EchoProbe.csproj','echo')]
+ build_specs=[('src/runner/HyperTizenRunner.csproj','runner'),('src/optional-root/SamsungTvArchiveRoot.csproj','archive-root'),('src/optional-root/SamsungTvRootAgent.csproj','root-agent'),('src/core/overlay/OverlayCore.csproj','overlay-core'),('src/diagnostics/echo/EchoProbe.csproj','echo')]
  payload=stage/'helper/payload';payload.mkdir(exist_ok=True)
  for project,name in build_specs:
   out=ROOT/'.local/build'/name
