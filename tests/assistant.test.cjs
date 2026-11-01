@@ -51,3 +51,21 @@ assert.equal(a.validate({...good,pipeline_name:'<script>x</script>'}).pipeline_n
  assert.equal(voice.status().enabled,false);
  console.log('PASS voice service settings: duck level 5-90 %, follow-up mode, answer volume 20-100 %, doorbell entities and 15-300 s, notification rules, boolean switch, disabled by default.');
 }
+// Regression: the helper must load stored settings with notification rules at start (a later "var ICONS" made
+// validation throw and silently reset everything to defaults on every helper restart).
+{
+ const fs=require('fs');const stored={duck:true,duck_ratio:0.7,follow_up:'auto',answer_volume:0.75,doorbell_enabled:true,doorbell_event:'event.haustur_entry_turklingel',doorbell_camera:'camera.haustur_entry_medium_resolution_channel',doorbell_seconds:60,doorbell_mjpeg:'http://192.168.69.182:1984/api/stream.mjpeg?src=haustuer_tv',notifications:[{entity:'lock.haustur',to:'unlocked',title:'Haustür aufgeschlossen',text:'',icon:'unlock',seconds:8},{entity:'sensor.waste_collection_schedule_nachste_abholung',to:'date:tomorrow:15-24',title:'Morgen ist Müllabfuhr',text:'{value} – bitte rausstellen',icon:'trash',seconds:20}]};
+ const read=fs.readFileSync,copy=fs.copyFileSync;let copied=0;
+ fs.readFileSync=function(p,...a){if(String(p).endsWith('/ht-voice-settings.json'))return JSON.stringify(stored);if(String(p).endsWith('/ht-voice-config.json'))throw Object.assign(new Error('none'),{code:'ENOENT'});return read.call(fs,p,...a);};
+ fs.copyFileSync=function(){copied++;};
+ try{
+  delete require.cache[require.resolve('../src/helper/service/voice-controller.js')];
+  const v=require('../src/helper/service/voice-controller.js')(async()=>'',async()=>'');const st=v.status();
+  assert.deepEqual(st.settings,stored);assert.equal(st.settingsError,'');assert.equal(copied,0);
+  fs.readFileSync=function(p,...a){if(String(p).endsWith('/ht-voice-settings.json'))return '{"duck":"broken"';if(String(p).endsWith('/ht-voice-config.json'))throw Object.assign(new Error('none'),{code:'ENOENT'});return read.call(fs,p,...a);};
+  delete require.cache[require.resolve('../src/helper/service/voice-controller.js')];
+  const broken=require('../src/helper/service/voice-controller.js')(async()=>'',async()=>'').status();
+  assert(broken.settingsError.length>0&&copied===1,'unreadable settings are reported and kept as a backup');
+ }finally{fs.readFileSync=read;fs.copyFileSync=copy;}
+ console.log('PASS voice settings load at helper start: rules, doorbell and duck level survive a restart; unreadable file kept as backup.');
+}
