@@ -1,0 +1,244 @@
+'use strict';
+// hack-my-tizen plugin core (docs/ARCHITECTURE.md): signed plugin packages, manifests, per-plugin settings and
+// secrets, a supervisor for plugin processes, the runtime API for registered processes and the admin API.
+// No plugin code is ever loaded into this process: plugins are manifests plus their own programs.
+var fs=require('fs'),path=require('path'),crypto=require('crypto');
+var ID_RE=/^[a-z][a-z0-9-]{1,31}$/,VERSION_RE=/^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$/,FILE_RE=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}){0,7}$/;
+var ARG_RE=/^[A-Za-z0-9._:\/=-]{1,200}$/,NAME_RE=/^[a-z][a-z0-9_-]{0,31}$/,APP_RE=/^[A-Za-z0-9]{2,20}(\.[A-Za-z0-9_-]{1,40}){1,5}$/;
+var MAX_FILE=32*1024*1024,MAX_PACKAGE=48*1024*1024,MAX_FILES=200,API=1;
+
+function fail(message){var e=new Error(message);e.status=400;throw e;}
+function isObject(v){return v!==null&&typeof v==='object'&&!Array.isArray(v);}
+
+// ---- Manifest ----
+function validateField(name,f){
+ if(!NAME_RE.test(name)||!isObject(f))fail('setting '+name+' invalid');
+ var types=['int','number','string','bool','enum','json'];if(types.indexOf(f.type)<0)fail('setting '+name+': unknown type');
+ if(f.label!==undefined&&(typeof f.label!=='string'||f.label.length>80))fail('setting '+name+': label');
+ if(f.type==='enum'&&!(Array.isArray(f.values)&&f.values.length>0&&f.values.length<=50&&f.values.every(function(v){return typeof v==='string'&&v.length<=64;})))fail('setting '+name+': values');
+ if(f.type==='string'&&f.pattern!==undefined){if(typeof f.pattern!=='string'||f.pattern.length>300)fail('setting '+name+': pattern');try{new RegExp(f.pattern);}catch(e){fail('setting '+name+': pattern');}}
+ var d=f.default;if(d!==undefined){try{coerce(f,d);}catch(e){fail('setting '+name+': default '+e.message);}}
+}
+function validateManifest(m){
+ if(!isObject(m))fail('manifest must be an object');
+ if(!ID_RE.test(m.id||''))fail('manifest id invalid');
+ if(m.id==='overlay'||m.id==='core'||m.id==='server')fail('manifest id reserved');
+ if(typeof m.name!=='string'||!m.name||m.name.length>60||/[<>\u0000-\u001f]/.test(m.name))fail('manifest name invalid');
+ if(!VERSION_RE.test(m.version||''))fail('manifest version invalid');
+ if(m.api!==API)fail('manifest api must be '+API);
+ var depends=m.depends||[];if(!Array.isArray(depends)||depends.length>8||!depends.every(function(d){return ID_RE.test(d);}))fail('manifest depends invalid');
+ var procs=m.processes||[];if(!Array.isArray(procs)||procs.length>4)fail('manifest processes invalid');
+ var names={};procs.forEach(function(p){
+  if(!isObject(p)||!NAME_RE.test(p.name||'')||names[p.name])fail('process name invalid');names[p.name]=1;
+  if(!Array.isArray(p.run)||p.run.length<1||p.run.length>16||!p.run.every(function(a){return typeof a==='string'&&ARG_RE.test(a)&&a.indexOf('..')<0;}))fail('process '+p.name+': run invalid');
+  if(p.run[0]!=='dotnet'&&!FILE_RE.test(p.run[0]))fail('process '+p.name+': program must be dotnet or a plugin file');
+  if(p.restart!==undefined&&['always','never'].indexOf(p.restart)<0)fail('process '+p.name+': restart');
+  if(p.heartbeat!==undefined&&!(Number.isInteger(p.heartbeat)&&p.heartbeat>=5&&p.heartbeat<=600))fail('process '+p.name+': heartbeat 5-600 s');
+ });
+ var apps=m.apps||[];if(!Array.isArray(apps)||apps.length>2)fail('manifest apps invalid');
+ apps.forEach(function(a){if(!isObject(a)||!FILE_RE.test(a.tpk||'')||!/\.tpk$/.test(a.tpk)||!APP_RE.test(a.id||'')||!APP_RE.test(a.package||'')||['with-process','never'].indexOf(a.launch||'never')<0)fail('app invalid');});
+ var settings=m.settings||{};if(!isObject(settings)||Object.keys(settings).length>40)fail('manifest settings invalid');
+ Object.keys(settings).forEach(function(k){validateField(k,settings[k]);});
+ var secrets=m.secrets||{};if(!isObject(secrets)||Object.keys(secrets).length>8)fail('manifest secrets invalid');
+ Object.keys(secrets).forEach(function(k){var s=secrets[k];if(!NAME_RE.test(k)||!isObject(s)||(s.pattern!==undefined&&typeof s.pattern!=='string'))fail('secret '+k+' invalid');if(s.pattern)try{new RegExp(s.pattern);}catch(e){fail('secret '+k+': pattern');}});
+ var actions=m.actions||[];if(!Array.isArray(actions)||actions.length>16||!actions.every(function(a){return NAME_RE.test(a);}))fail('manifest actions invalid');
+ return m;
+}
+// ---- Settings ----
+function coerce(f,v){
+ if(f.type==='int'){var n=Number(v);if(!Number.isInteger(n))throw Error('must be an integer');if(f.min!==undefined&&n<f.min||f.max!==undefined&&n>f.max)throw Error('out of range');return n;}
+ if(f.type==='number'){var x=Number(v);if(!isFinite(x))throw Error('must be a number');if(f.min!==undefined&&x<f.min||f.max!==undefined&&x>f.max)throw Error('out of range');return x;}
+ if(f.type==='bool'){if(typeof v!=='boolean')throw Error('must be true or false');return v;}
+ if(f.type==='enum'){if(f.values.indexOf(v)<0)throw Error('not allowed');return v;}
+ if(f.type==='string'){if(typeof v!=='string'||v.length>(f.maxLength||500)||/[\u0000-\u001f]/.test(v))throw Error('invalid text');if(f.pattern&&v!==''&&!new RegExp(f.pattern).test(v))throw Error('does not match');return v;}
+ if(f.type==='json'){var t=JSON.stringify(v);if(t===undefined||t.length>(f.maxBytes||16384))throw Error('too large');return JSON.parse(t);}
+ throw Error('unknown type');
+}
+function defaults(schema){var out={};Object.keys(schema||{}).forEach(function(k){var f=schema[k];out[k]=f.default!==undefined?coerce(f,f.default):f.type==='bool'?false:f.type==='json'?null:f.type==='int'||f.type==='number'?(f.min||0):f.type==='enum'?f.values[0]:'';});return out;}
+// Fields missing in a request keep their stored value; unknown fields are rejected.
+function mergeSettings(schema,current,body){
+ if(!isObject(body))fail('settings must be an object');var out=Object.assign({},defaults(schema),current||{});
+ Object.keys(body).forEach(function(k){if(!schema||!schema[k])fail('unknown setting '+k);try{out[k]=coerce(schema[k],body[k]);}catch(e){fail(k+': '+e.message);}});
+ return out;
+}
+// ---- Package ----
+function parsePackage(buf,publicKey){
+ if(!Buffer.isBuffer(buf)||buf.length>MAX_PACKAGE)fail('package too large');
+ if(buf.length<10||buf.slice(0,6).toString('ascii')!=='HMTP1\n')fail('not a hack-my-tizen package');
+ var indexLength=buf.readUInt32BE(6);if(indexLength<2||indexLength>1024*1024||10+indexLength>buf.length)fail('package index invalid');
+ var index;try{index=JSON.parse(buf.slice(10,10+indexLength).toString('utf8'));}catch(e){fail('package index invalid');}
+ if(!isObject(index)||typeof index.signed!=='string'||typeof index.signature!=='string')fail('package index invalid');
+ var ok=false;try{ok=crypto.verify(null,Buffer.from(index.signed,'utf8'),publicKey,Buffer.from(index.signature,'base64'));}catch(e){ok=false;}
+ if(!ok)fail('package signature invalid');
+ var signed;try{signed=JSON.parse(index.signed);}catch(e){fail('package content invalid');}
+ var plugin=validateManifest(signed.plugin);
+ if(!Array.isArray(signed.files)||signed.files.length>MAX_FILES)fail('package files invalid');
+ var at=10+indexLength,seen={},files=[];
+ signed.files.forEach(function(f){
+  if(!isObject(f)||!FILE_RE.test(f.path||'')||f.path==='plugin.json'||seen[f.path])fail('package path invalid: '+String(f&&f.path));seen[f.path]=1;
+  if(!Number.isInteger(f.size)||f.size<0||f.size>MAX_FILE||at+f.size>buf.length)fail('package size invalid: '+f.path);
+  if(['0644','0755'].indexOf(f.mode)<0)fail('package mode invalid: '+f.path);
+  var data=buf.slice(at,at+f.size);at+=f.size;
+  if(crypto.createHash('sha256').update(data).digest('hex')!==f.sha256)fail('package checksum mismatch: '+f.path);
+  files.push({path:f.path,mode:f.mode,data:data});
+ });
+ if(at!==buf.length)fail('package has trailing data');
+ // Everything a process or app refers to must be part of the package.
+ (plugin.processes||[]).forEach(function(p){if(p.run[0]!=='dotnet'&&!seen[p.run[0]])fail('process program missing: '+p.run[0]);});
+ (plugin.apps||[]).forEach(function(a){if(!seen[a.tpk])fail('app package missing: '+a.tpk);});
+ return {plugin:plugin,files:files};
+}
+function quote(s){return "'"+String(s).replace(/'/g,"'\\''")+"'";}
+
+module.exports=function(opts){
+ var root=opts.dir,publicKey=opts.publicKey,runSDK=opts.runSDK,now=opts.now||Date.now,server=opts.server||'http://127.0.0.1:8097';
+ var pluginsDir=path.join(root,'plugins'),settingsDir=path.join(root,'settings'),secretsDir=path.join(root,'secrets'),runDir=path.join(root,'run'),stateFile=path.join(root,'state.json');
+ [root,pluginsDir,settingsDir,runDir].forEach(function(d){try{fs.mkdirSync(d,{recursive:true,mode:0o777});fs.chmodSync(d,0o777);}catch(e){}});
+ var state={plugins:{}};try{state=JSON.parse(fs.readFileSync(stateFile,'utf8'));if(!isObject(state.plugins))state={plugins:{}};}catch(e){}
+ function saveState(){fs.writeFileSync(stateFile+'.tmp',JSON.stringify(state));fs.renameSync(stateFile+'.tmp',stateFile);}
+ function manifest(id){try{return validateManifest(JSON.parse(fs.readFileSync(path.join(pluginsDir,id,'plugin.json'),'utf8')));}catch(e){return null;}}
+ // Runtime bookkeeping per plugin process: pid, token, registration, heartbeat, failures.
+ var procs={},tokens={},events=[],seq=0,waiters=[];
+ function key(id,name){return id+'/'+name;}
+ function publish(source,type,data,target){
+  var e={seq:++seq,time:new Date(now()).toISOString(),source:source,type:type,target:target||null,data:data===undefined?null:data};
+  events.push(e);if(events.length>300)events.shift();
+  var ready=waiters;waiters=[];ready.forEach(function(w){w();});return e;
+ }
+ function eventsFor(id,since){return events.filter(function(e){return e.seq>since&&e.source!==id&&(e.target===null||e.target===id);});}
+ // ---- Settings and secrets ----
+ function getSettings(id){var m=manifest(id);if(!m)fail('plugin not installed');var cur={};try{cur=JSON.parse(fs.readFileSync(path.join(settingsDir,id+'.json'),'utf8'));}catch(e){}
+  var out=defaults(m.settings);Object.keys(cur).forEach(function(k){if(m.settings&&m.settings[k])try{out[k]=coerce(m.settings[k],cur[k]);}catch(e){}});return out;}
+ function setSettings(id,body){var m=manifest(id);if(!m)fail('plugin not installed');var merged=mergeSettings(m.settings,getSettings(id),body);
+  fs.writeFileSync(path.join(settingsDir,id+'.json'),JSON.stringify(merged),{mode:0o644});publish('core','settings.changed',merged,id);return merged;}
+ // Secrets: handed over to the SDK user, who copies them into a 0600 file the plugin reads itself. The value never
+ // appears in a command line and this server cannot read it back.
+ async function setSecret(id,name,value){
+  var m=manifest(id);if(!m)fail('plugin not installed');var s=m.secrets&&m.secrets[name];if(!s)fail('unknown secret '+name);
+  if(typeof value!=='string'||value.length<1||value.length>1024||/[\u0000-\u001f]/.test(value)||(s.pattern&&!new RegExp(s.pattern).test(value)))fail('secret '+name+' invalid');
+  var handover=path.join(runDir,'secret-'+crypto.randomBytes(8).toString('hex'));fs.writeFileSync(handover,value,{mode:0o644});
+  var dir=path.join(secretsDir,id),target=path.join(dir,name),out;
+  try{out=await runSDK('umask 077; mkdir -p '+quote(dir)+' && cp '+quote(handover)+' '+quote(target+'.tmp')+' && mv -f '+quote(target+'.tmp')+' '+quote(target)+' && echo HMT_SECRET_STORED; rm -f '+quote(handover));}
+  finally{try{fs.unlinkSync(handover);}catch(e){}}
+  if(String(out).indexOf('HMT_SECRET_STORED')<0)fail('secret not stored');
+  state.plugins[id]=state.plugins[id]||{};state.plugins[id].secrets=Object.assign({},state.plugins[id].secrets,{[name]:new Date(now()).toISOString()});saveState();
+  publish('core','secrets.changed',{name:name},id);return {stored:true,name:name};
+ }
+ // ---- Processes ----
+ async function startProcess(id,p){
+  var k=key(id,p.name),token=crypto.randomBytes(24).toString('hex'),dir=path.join(pluginsDir,id);
+  var tokenFile=path.join(secretsDir,id,'.token-'+p.name),handover=path.join(runDir,'token-'+crypto.randomBytes(8).toString('hex')),log=path.join(runDir,id+'-'+p.name+'.log');
+  fs.writeFileSync(handover,token,{mode:0o644});
+  var program=p.run[0]==='dotnet'?'/usr/bin/dotnet':quote(path.join(dir,p.run[0]));
+  var args=p.run.slice(1).map(function(a){return /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_.-]+)+$/.test(a)&&fs.existsSync(path.join(dir,a))?quote(path.join(dir,a)):quote(a);}).join(' ');
+  var env='HMT_SERVER='+quote(server)+' HMT_PLUGIN='+id+' HMT_PROCESS='+p.name+' HMT_DIR='+quote(dir)+' HMT_SECRETS='+quote(path.join(secretsDir,id))+' HMT_TOKEN_FILE='+quote(tokenFile);
+  var out;
+  try{out=await runSDK('umask 077; mkdir -p '+quote(path.join(secretsDir,id))+' && cp '+quote(handover)+' '+quote(tokenFile)+'; rm -f '+quote(handover)+'; umask 022; cd '+quote(dir)+' && '+env+' setsid '+program+(args?' '+args:'')+' </dev/null >'+quote(log)+' 2>&1 & echo HMT_PID=$!');}
+  finally{try{fs.unlinkSync(handover);}catch(e){}}
+  var m=/HMT_PID=([0-9]+)/.exec(String(out));if(!m)throw Error('process '+k+' did not start');
+  Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});tokens[token]={id:id,name:p.name,key:k};
+  var r=procs[k]=procs[k]||{failures:0};r.pid=Number(m[1]);r.started=now();r.registered=null;r.heartbeat=null;r.status=null;r.next=0;
+  return r;
+ }
+ function alive(pid){try{fs.accessSync('/proc/'+pid);return true;}catch(e){return false;}}
+ async function stopProcess(id,name){
+  var k=key(id,name),r=procs[k];if(!r||!r.pid)return;
+  try{await runSDK('kill '+Number(r.pid)+' 2>/dev/null; sleep 1; kill -9 '+Number(r.pid)+' 2>/dev/null; true');}catch(e){}
+  r.pid=null;Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});
+ }
+ async function stopPlugin(id){var m=manifest(id);if(!m)return;for(var p of (m.processes||[]))await stopProcess(id,p.name);}
+ // One supervision pass: start enabled plugins' processes, restart dead or silent ones with backoff.
+ // Concurrent callers share the pass that is already running.
+ var running=null;
+ function tick(){if(!running)running=pass().finally(function(){running=null;});return running;}
+ async function pass(){
+  {
+   for(var id of Object.keys(state.plugins)){
+    var info=state.plugins[id],m=manifest(id);if(!m||!info.enabled)continue;
+    var missing=(m.depends||[]).filter(function(d){return !(state.plugins[d]&&state.plugins[d].enabled&&manifest(d));});
+    info.blocked=missing.length?'missing '+missing.join(','):null;if(missing.length)continue;
+    for(var p of (m.processes||[])){
+     var k=key(id,p.name),r=procs[k],t=now();
+     var silent=r&&r.pid&&p.heartbeat&&t-(r.heartbeat||r.registered||r.started)>p.heartbeat*1000;
+     if(r&&r.pid&&alive(r.pid)&&!silent)continue;
+     if(r&&r.pid){publish('core','process.lost',{process:p.name,reason:silent?'heartbeat':'exited'},id);if(silent)await stopProcess(id,p.name);r.pid=null;r.failures++;r.next=t+Math.min(60000,5000*Math.pow(2,Math.min(r.failures-1,4)));}
+     if(r&&r.started&&p.restart==='never')continue;
+     if(r&&t<r.next)continue;
+     try{await startProcess(id,p);}catch(e){r=procs[k]=procs[k]||{failures:0};r.failures++;r.error=e.message;r.next=t+Math.min(60000,5000*Math.pow(2,Math.min(r.failures-1,4)));}
+    }
+   }
+  }
+ }
+ // ---- Install / remove ----
+ async function install(buf){
+  var pkg=parsePackage(buf,publicKey),id=pkg.plugin.id,staging=path.join(pluginsDir,'.'+id+'-'+crypto.randomBytes(4).toString('hex')),target=path.join(pluginsDir,id);
+  await stopPlugin(id);
+  fs.mkdirSync(staging,{recursive:true,mode:0o755});
+  try{
+   pkg.files.forEach(function(f){var p=path.join(staging,f.path);fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o755});fs.writeFileSync(p,f.data,{mode:parseInt(f.mode,8)});fs.chmodSync(p,parseInt(f.mode,8));});
+   fs.writeFileSync(path.join(staging,'plugin.json'),JSON.stringify(pkg.plugin,null,1),{mode:0o644});
+   if(fs.existsSync(target))removeTree(target);fs.renameSync(staging,target);
+  }catch(e){try{removeTree(staging);}catch(x){}throw e;}
+  var info=state.plugins[id]=Object.assign({enabled:false},state.plugins[id],{version:pkg.plugin.version,installed:new Date(now()).toISOString()});saveState();
+  publish('core','plugin.installed',{id:id,version:pkg.plugin.version});
+  return {id:id,version:pkg.plugin.version,enabled:info.enabled,files:pkg.files.length};
+ }
+ function removeTree(p){var st=fs.lstatSync(p);if(st.isDirectory()){fs.readdirSync(p).forEach(function(n){removeTree(path.join(p,n));});fs.rmdirSync(p);}else fs.unlinkSync(p);}
+ async function uninstall(id){
+  if(!ID_RE.test(id)||!state.plugins[id])fail('plugin not installed');
+  var dependents=Object.keys(state.plugins).filter(function(o){var m=manifest(o);return o!==id&&m&&(m.depends||[]).indexOf(id)>=0&&state.plugins[o].enabled;});
+  if(dependents.length)fail('needed by '+dependents.join(','));
+  await stopPlugin(id);try{removeTree(path.join(pluginsDir,id));}catch(e){}
+  try{await runSDK('rm -rf '+quote(path.join(secretsDir,id)));}catch(e){}
+  try{fs.unlinkSync(path.join(settingsDir,id+'.json'));}catch(e){}
+  delete state.plugins[id];saveState();publish('core','plugin.removed',{id:id});return {removed:id};
+ }
+ async function enable(id,on){if(!state.plugins[id]||!manifest(id))fail('plugin not installed');state.plugins[id].enabled=!!on;saveState();if(!on)await stopPlugin(id);else tick();return list().filter(function(p){return p.id===id;})[0];}
+ function list(){
+  return Object.keys(state.plugins).sort().map(function(id){
+   var m=manifest(id)||{},info=state.plugins[id];
+   return {id:id,name:m.name||id,version:m.version||info.version,enabled:!!info.enabled,blocked:info.blocked||null,depends:m.depends||[],actions:m.actions||[],
+    settings:m.settings||{},secrets:Object.keys(m.secrets||{}).map(function(n){return {name:n,label:(m.secrets[n].label||n),stored:!!(info.secrets&&info.secrets[n])};}),
+    processes:(m.processes||[]).map(function(p){var r=procs[key(id,p.name)]||{};return {name:p.name,pid:r.pid||null,running:!!(r.pid&&alive(r.pid)),registered:r.registered?new Date(r.registered).toISOString():null,heartbeat:r.heartbeat?new Date(r.heartbeat).toISOString():null,status:r.status||null,failures:r.failures||0,error:r.error||null};})};
+  });
+ }
+ // ---- HTTP: runtime API (/hmt/v1/*, process token) ----
+ function caller(req){var a=String(req.headers.authorization||'');var t=a.indexOf('Bearer ')===0?a.slice(7):'';return Object.prototype.hasOwnProperty.call(tokens,t)?tokens[t]:null;}
+ async function runtime(req,url,body,overlay){
+  var who=caller(req);if(!who){var e=new Error('Unauthorized');e.status=401;throw e;}
+  var r=procs[who.key];
+  if(req.method==='POST'&&url==='/hmt/v1/register'){if(!isObject(body))fail('body');r.registered=now();r.heartbeat=now();r.failures=0;r.version=String(body.version||'').slice(0,20);r.capabilities=Array.isArray(body.capabilities)?body.capabilities.slice(0,16).map(String):[];publish(who.id,who.id+'.registered',{process:who.name});return {ok:true,plugin:who.id,process:who.name,settings:getSettings(who.id),since:seq};}
+  if(req.method==='POST'&&url==='/hmt/v1/heartbeat'){var s=JSON.stringify(body&&body.status!==undefined?body.status:null);if(s.length>4096)fail('status too large');r.heartbeat=now();r.status=JSON.parse(s);return {ok:true};}
+  if(req.method==='GET'&&url==='/hmt/v1/settings')return getSettings(who.id);
+  if(req.method==='POST'&&url==='/hmt/v1/events'){if(!isObject(body)||typeof body.type!=='string'||body.type.indexOf(who.id+'.')!==0||body.type.length>64)fail('event type must start with the plugin id');var d=JSON.stringify(body.data===undefined?null:body.data);if(d.length>8192)fail('event too large');return publish(who.id,body.type,JSON.parse(d),null);}
+  var m=/^\/hmt\/v1\/events\?since=([0-9]{1,12})(?:&wait=([0-9]{1,2}))?$/.exec(url);
+  if(req.method==='GET'&&m){var since=Number(m[1]),wait=Math.min(Number(m[2]||0),30)*1000,found=eventsFor(who.id,since);
+   if(!found.length&&wait>0)await new Promise(function(resolve){var timer=setTimeout(done,wait);function done(){clearTimeout(timer);resolve();}waiters.push(done);});
+   return {events:eventsFor(who.id,since),last:seq};}
+  var o=/^\/hmt\/v1\/overlay\/(state|card|panel)$/.exec(url);
+  if(req.method==='POST'&&o){if(!overlay)fail('overlay not available');return await overlay(o[1],body,who.id);}
+  var e2=new Error('Not found');e2.status=404;throw e2;
+ }
+ // ---- HTTP: admin API (/plugins*, TV key checked by the caller) ----
+ async function admin(req,url,body){
+  if(req.method==='GET'&&url==='/plugins')return {plugins:list(),api:API};
+  if(req.method==='POST'&&url==='/plugins/install')return await install(body);
+  var m=/^\/plugins\/([a-z][a-z0-9-]{1,31})(\/(enable|disable|settings|secrets|actions\/([a-z][a-z0-9_-]{0,31})))?$/.exec(url);if(!m){var e=new Error('Not found');e.status=404;throw e;}
+  var id=m[1],what=m[3];
+  if(req.method==='DELETE'&&!what)return await uninstall(id);
+  if(req.method==='POST'&&what==='enable')return await enable(id,true);
+  if(req.method==='POST'&&what==='disable')return await enable(id,false);
+  if(what==='settings'&&req.method==='GET')return getSettings(id);
+  if(what==='settings'&&req.method==='POST')return setSettings(id,body);
+  if(what==='secrets'&&req.method==='POST'){if(!isObject(body))fail('body');return await setSecret(id,String(body.name||''),body.value);}
+  if(req.method==='POST'&&m[4]){var man=manifest(id);if(!man||(man.actions||[]).indexOf(m[4])<0)fail('unknown action');return publish('core','action',{name:m[4],data:isObject(body)?body:null},id);}
+  var e3=new Error('Not found');e3.status=404;throw e3;
+ }
+ var timer=null;
+ function autoStart(intervalMs){if(timer)return;timer=setInterval(function(){tick().catch(function(){});},intervalMs||5000);setTimeout(function(){tick().catch(function(){});},1000);}
+ return {install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
+  _tokens:tokens,_procs:procs};
+};
+module.exports.parsePackage=parsePackage;
+module.exports.validateManifest=validateManifest;
+module.exports.mergeSettings=mergeSettings;

@@ -28,6 +28,9 @@ def main():
  shutil.copy2(ROOT/'LICENSE',stage/'ui/LICENSE')
  (stage/'helper/service/control-token.txt').write_text(secret('control-token.txt'))
  (stage/'helper/service/capture-token.txt').write_text(secret('capture-token.txt'))
+ # Public key for hack-my-tizen plugin packages (tools/build_plugin.py --init-key); private key stays local.
+ pub=ROOT/'.private/signing/plugin-signing.pub'
+ if pub.exists():shutil.copy2(pub,stage/'helper/service/plugin-signing.pub')
  # Keep UI and helper defaults consistent with the private, device-specific profile.
  controller=stage/'helper/service/capture-controller.js';s=controller.read_text().replace('ws://192.168.1.20:8090',cfg['hyperhdr_url']);controller.write_text(s)
  ui=stage/'ui/js/wsClient.js';s=ui.read_text().replace('ws://192.168.1.20:8090',cfg['hyperhdr_url']).replace('HyperHDR 192.168.1.20:8090','HyperHDR '+cfg['hyperhdr_url'][5:]);ui.write_text(s)
