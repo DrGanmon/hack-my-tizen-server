@@ -23,10 +23,8 @@ def main():
    else:
     assert b'captureCompat' in z.read('service/main.js'),'capture routes served by the ambilight plugin'
     for kind in ['control','capture']:assert z.read('service/'+kind+'-token.txt').decode().strip()==secret(kind+'-token.txt')
-    manifest=ROOT/'.local/hdr-separated-lut/profile.json'
-    if manifest.exists():
-     expected=validate(json.loads(manifest.read_text()));assert json.loads(z.read('payload/hdr-tables.json'))==expected,'HDR table binding differs'
-    for name2 in ['HyperTizenRunner.dll','SamsungTvArchiveRoot.dll','SamsungTvRootAgent.dll']:assert 'payload/'+name2 in z.namelist()
+    for name2 in ['OverlayCore.dll','SamsungTvArchiveRoot.dll','SamsungTvRootAgent.dll']:assert 'payload/'+name2 in z.namelist()
+    assert not any(n.startswith('payload/'+x) for n in z.namelist() for x in ('HyperTizenRunner','EchoProbe','hdr-tables')),'runner, voice service and HDR tables belong to the plugin packages'
   print('PASS:',file,'– Signaturidentitäten und Schlüsseltrennung geprüft.')
  manifest=json.loads((ROOT/'dist/SHA256SUMS.json').read_text())
  for file,digest in manifest.items():assert hashlib.sha256((ROOT/'dist'/file).read_bytes()).hexdigest()==digest

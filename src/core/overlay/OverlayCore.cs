@@ -63,6 +63,8 @@ static class OverlayCore {
  }
  static int Main(string[] args){
   if(args.Length==1&&args[0]=="--selftest"){SelfTest();return 0;}
+  // Design check on the computer: writes card art (info card, doorbell panel card) as raw ARGB files.
+  if(args.Length==2&&args[0]=="--card-preview"){foreach(var (name,w,h,acc,ly) in new[]{("info",640,140,OverlayCards.Accents["info"],-1f),("unlock",640,140,OverlayCards.Accents["unlock"],-1f),("bell",472,696,OverlayCards.Accents["bell"],48f)}){var px=CardArt.Card(w,h,acc,true,ly);var b=new byte[px.Length*4];Buffer.BlockCopy(px,0,b,0,b.Length);File.WriteAllBytes(Path.Combine(args[1],name+"-"+w+"x"+h+".argb"),b);}return 0;}
   try{return Run();}catch(Exception e){Console.WriteLine("OVERLAY_CORE_ERROR "+e.GetType().Name+" "+e.Message);return 1;}
  }
 }
