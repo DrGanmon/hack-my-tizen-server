@@ -37,13 +37,17 @@ assert.equal(a.validate({...good,pipeline_name:'<script>x</script>'}).pipeline_n
 // Voice service settings: duck level bounds and types.
 {
  const voice=require('../src/helper/service/voice-controller.js')(async()=>'',async()=>'');
- assert.deepEqual(voice.validSettings({duck:true,duck_ratio:0.3}),{duck:true,duck_ratio:0.3,follow_up:'auto',answer_volume:0.75,doorbell_enabled:false,doorbell_event:'',doorbell_camera:'',doorbell_seconds:60,doorbell_mjpeg:''});
+ assert.deepEqual(voice.validSettings({duck:true,duck_ratio:0.3}),{duck:true,duck_ratio:0.3,follow_up:'auto',answer_volume:0.75,doorbell_enabled:false,doorbell_event:'',doorbell_camera:'',doorbell_seconds:60,doorbell_mjpeg:'',notifications:[]});
+ const rule={entity:'lock.haustur',to:'unlocked',title:'Haustür aufgeschlossen',text:'',icon:'unlock',seconds:8};
+ assert.deepEqual(voice.validSettings({duck:true,duck_ratio:0.3,notifications:[rule,{entity:'automation.fische_futtern',to:'attr:last_triggered',title:'Fische',icon:'fish'}]}).notifications,[rule,{entity:'automation.fische_futtern',to:'attr:last_triggered',title:'Fische',text:'',icon:'fish',seconds:8}]);
+ for(const bad of [{...rule,entity:'lock'},{...rule,to:'a;b'},{...rule,title:''},{...rule,title:'<b>x'},{...rule,icon:'x'},{...rule,seconds:1}])assert.throws(()=>voice.validSettings({duck:true,duck_ratio:0.3,notifications:[bad]}));
+ assert.throws(()=>voice.validSettings({duck:true,duck_ratio:0.3,notifications:new Array(31).fill(rule)}));
  assert.equal(voice.validSettings({duck:true,duck_ratio:0.3,doorbell_mjpeg:'http://192.168.1.5:1984/api/stream.mjpeg?src=haustuer_tv'}).doorbell_mjpeg,'http://192.168.1.5:1984/api/stream.mjpeg?src=haustuer_tv');
  assert.deepEqual(voice.validSettings({duck:true,duck_ratio:0.3,doorbell_enabled:true,doorbell_event:'event.haustur_entry_turklingel',doorbell_camera:'camera.haustur_entry_medium_resolution_channel',doorbell_seconds:120}).doorbell_seconds,120);
  assert.equal(voice.validSettings({duck:true,duck_ratio:0.3,answer_volume:0.5}).answer_volume,0.5);
  assert.equal(voice.validSettings({duck:true,duck_ratio:0.3,follow_up:'always'}).follow_up,'always');
- assert.deepEqual(voice.validSettings({duck:false,duck_ratio:'0.5',follow_up:'off'}),{duck:false,duck_ratio:0.5,follow_up:'off',answer_volume:0.75,doorbell_enabled:false,doorbell_event:'',doorbell_camera:'',doorbell_seconds:60,doorbell_mjpeg:''});
+ assert.deepEqual(voice.validSettings({duck:false,duck_ratio:'0.5',follow_up:'off'}),{duck:false,duck_ratio:0.5,follow_up:'off',answer_volume:0.75,doorbell_enabled:false,doorbell_event:'',doorbell_camera:'',doorbell_seconds:60,doorbell_mjpeg:'',notifications:[]});
  for(const bad of [{duck:'yes',duck_ratio:0.3},{duck:true,duck_ratio:0},{duck:true,duck_ratio:1},{duck:true,duck_ratio:'x'},{duck:true,duck_ratio:0.3,follow_up:'sometimes'},{duck:true,duck_ratio:0.3,answer_volume:1.5},{duck:true,duck_ratio:0.3,answer_volume:0.1},{duck:true,duck_ratio:0.3,doorbell_enabled:true},{duck:true,duck_ratio:0.3,doorbell_event:'light.x'},{duck:true,duck_ratio:0.3,doorbell_camera:'camera.a;rm'},{duck:true,duck_ratio:0.3,doorbell_seconds:5},{duck:true,duck_ratio:0.3,doorbell_enabled:'yes'},{duck:true,duck_ratio:0.3,doorbell_mjpeg:'http://x:1984/api/stream.mjpeg?src=a&b'},{duck:true,duck_ratio:0.3,doorbell_mjpeg:'https://user:pw@x/api/stream.mjpeg?src=a'},null])assert.throws(()=>voice.validSettings(bad));
  assert.equal(voice.status().enabled,false);
- console.log('PASS voice service settings: duck level 5-90 %, follow-up mode, answer volume 20-100 %, doorbell entities and 15-300 s, boolean switch, disabled by default.');
+ console.log('PASS voice service settings: duck level 5-90 %, follow-up mode, answer volume 20-100 %, doorbell entities and 15-300 s, notification rules, boolean switch, disabled by default.');
 }
