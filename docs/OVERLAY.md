@@ -25,3 +25,12 @@ Der Prozess muss `OVERLAY_SHOWN`, `OVERLAY_CLOSED` und Exitcode 0 melden; anschl
 ## Status-Symbole für den Assistenten (vorbereitet)
 
 `src/diagnostics/overlay/AssistantIcon.cs` ist eine eigenständige Klasse (eigene Evas-Imports) für Overlays: HA-ähnliches Haus mit zustandsabhängiger Farbe und Animation, ohne Text. Zustände: **Zuhören** (HA-Blau, Wellen nach außen), **Denken** (Violett, umlaufende Punkte), **Antworten** (Grün, Pegelbalken links neben dem Haus), **Fehler** (Rot, „!“ statt Schaltkreis, langsames Blinken), sowie verborgen. `Set(state, now)` schaltet um, `Tick(now)` animiert (etwa 30-mal je Sekunde aus einem Ecore-Timer). Demo: `OverlayProbe.dll --states` zeigt die vier Zustände je 3 s (12 s, Watchdog 16 s); `tools/show_logo.py --states` überträgt, startet einmal und räumt auf. Lokal gebaut; auf dem TV noch nicht gezeigt.
+
+## Benachrichtigungen und Klingel (1.11.2026)
+
+- **Regeln** (`notifications` in `ht-voice-settings.json`, Einrichtungsseite `~/notifications`, max. 30): Entität, Zielzustand oder `attr:<Attribut>`, Titel (≤ 60), Text (≤ 100, `{state}`), Symbol (`info`, `lock`, `unlock`, `fish`, `washer`, `dryer`, `dishwasher`, `oven`, `bell`), Dauer 3–60 s. Erster Zustand nach dem Verbinden sowie `unavailable`/`unknown` lösen nie aus.
+- **Beobachtung:** eine WebSocket-Verbindung (`subscribe_entities`, keine Admin-Rechte) für alle Regel-Entitäten und die Klingel; neu abonniert, sobald sich die Regeln ändern.
+- **Karten:** `CardArt` rastert abgerundete Karten mit Schatten, Verlauf, Farbleiste und dem Home-Assistant-Haus mit „i“-Abzeichen (vormultipliziertes ARGB, 4×4-Abtastung, je Symbol zwischengespeichert); Text per Evas. Unten rechts über dem Sprachsymbol gestapelt (neueste unten, höchstens drei), 300 ms Einschieben, 400 ms Ausblenden. Entwurfsprüfung am Rechner: `EchoProbe.dll --card-preview <ordner>`.
+- **Klingel:** Livebild (go2rtc-MJPEG, sonst HA-Einzelbilder) in derselben Kartenoptik mit Kopfzeile, Seitenverhältnis erhalten (max. 640×560), „Okay Nabu, stopp“ blendet aus.
+- **Testauslöser** (nur mit Freigabe): `sdk_tools/ht-notify.test` (Zeilen `Titel|Text|Symbol`), `sdk_tools/ht-doorbell.test`.
+- Am TV (1.11., freigegeben, YouTube lief): drei Testkarten und Klingelbild vom Nutzer gesehen und für gut befunden.
