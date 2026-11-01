@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>hack-my-tizen</title>
+<style>
+:root{--bg:#07090c;--panel:#0c1117;--line:#1d2a35;--fg:#c9d6e3;--dim:#6b7f91;--acc:#39d98a;--warn:#ffb020;--err:#ff5d5d;--blue:#4cb3ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:1.2rem 1rem 3rem}
+main{max-width:980px;margin:0 auto}h1{font-size:1.25rem;margin:.2rem 0 1rem;color:var(--acc)}h1 span{color:var(--dim);font-weight:normal}
+.key{display:flex;gap:.5rem;align-items:center;margin-bottom:1rem;flex-wrap:wrap}.key input{flex:1;min-width:14rem}
+input,select,textarea{width:100%;padding:.5rem .65rem;border:1px solid var(--line);border-radius:6px;background:#05080b;color:var(--fg);font:inherit;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--acc)}textarea{min-height:8rem;resize:vertical}
+button{padding:.45rem .85rem;border:1px solid var(--acc);border-radius:6px;background:transparent;color:var(--acc);font:inherit;cursor:pointer}
+button:hover{background:var(--acc);color:#04130b}button.secondary{border-color:var(--line);color:var(--dim)}button.secondary:hover{background:var(--line);color:var(--fg)}
+.tabs{display:flex;gap:.3rem;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:1rem}
+.tab{border:1px solid var(--line);border-bottom:none;border-radius:8px 8px 0 0;padding:.45rem .9rem;color:var(--dim);background:var(--panel);cursor:pointer}
+.tab.on{color:var(--acc);border-color:var(--acc);background:#0a1a12}.tab .dot{display:inline-block;width:.55rem;height:.55rem;border-radius:50%;margin-right:.45rem;background:var(--dim)}
+.dot.ok{background:var(--acc)}.dot.off{background:#3a4652}.dot.bad{background:var(--err)}
+section{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:1rem;margin-bottom:1rem}
+section h2{margin:0 0 .7rem;font-size:1rem;color:var(--blue)}.hint{color:var(--dim);font-size:.85rem;margin:.3rem 0 .6rem}
+label{display:block;margin:.6rem 0 .25rem;color:var(--dim);font-size:.85rem}.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.head{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}.head .title{font-size:1.15rem}.head .meta{color:var(--dim);font-size:.85rem}
+/* Apple-style switch */
+.switch{position:relative;width:3.4rem;height:2rem;flex:none}.switch input{opacity:0;width:0;height:0;position:absolute}
+.switch span{position:absolute;inset:0;border-radius:1rem;background:#3a4652;transition:background .2s;cursor:pointer}
+.switch span:before{content:"";position:absolute;width:1.7rem;height:1.7rem;left:.15rem;top:.15rem;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.4);transition:transform .2s}
+.switch input:checked+span{background:#34c759}.switch input:checked+span:before{transform:translateX(1.4rem)}
+.switch.small{width:2.8rem;height:1.6rem}.switch.small span:before{width:1.3rem;height:1.3rem}.switch.small input:checked+span:before{transform:translateX(1.2rem)}
+.term{background:#030507;border:1px solid var(--line);border-radius:6px;padding:.6rem;max-height:18rem;overflow:auto;font-size:.8rem;white-space:pre-wrap;word-break:break-word}
+.term .ev{color:var(--blue)}.term .er{color:var(--err)}table{width:100%;border-collapse:collapse;font-size:.85rem}td,th{border-bottom:1px solid var(--line);padding:.3rem;text-align:left;vertical-align:top}
+.rule{display:grid;grid-template-columns:2fr 1.2fr .6fr;gap:.35rem;border-top:1px solid var(--line);padding:.5rem 0}.rule .wide{grid-column:span 2}
+@media (max-width:40rem){.rule{grid-template-columns:1fr}.rule .wide{grid-column:auto}}
+#msg{position:fixed;left:1rem;right:1rem;bottom:1rem;max-width:980px;margin:0 auto;padding:.6rem .9rem;border-radius:8px;background:#0a1a12;border:1px solid var(--acc);display:none}
+#msg.err{background:#1d0c0c;border-color:var(--err)}
+</style></head><body><main>
+<h1>hack-my-tizen <span>// Server &amp; Plugins</span></h1>
+<div class="key"><input id="tvkey" type="password" placeholder="TV-Schlüssel" autocomplete="off"><button id="savekey">verbinden</button></div>
+<div class="tabs" id="tabs"></div><div id="view"></div><div id="msg" role="status"></div>
+<script>
+"use strict";
+var $=function(id){return document.getElementById(id)},state={plugins:[],core:[],tab:"core"},ws=null;
+function el(tag,attrs,kids){var e=document.createElement(tag);Object.keys(attrs||{}).forEach(function(k){if(k==="text")e.textContent=attrs[k];else if(k==="cls")e.className=attrs[k];else if(k.indexOf("on")===0)e[k]=attrs[k];else e.setAttribute(k,attrs[k]);});(kids||[]).forEach(function(c){if(c)e.appendChild(c);});return e;}
+function key(){try{return localStorage.getItem("htTvKey")||""}catch(e){return ""}}
+function say(t,bad){var m=$("msg");m.textContent=t;m.className=bad?"err":"";m.style.display="block";clearTimeout(say.t);say.t=setTimeout(function(){m.style.display="none"},4000);}
+function api(method,path,body,raw){return fetch(path,{method:method,headers:Object.assign({"Authorization":"Bearer "+key()},raw?{"Content-Type":"application/octet-stream"}:{"Content-Type":"application/json"}),body:body===undefined?undefined:(raw?body:JSON.stringify(body))}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||r.status);return j;});});}
+$("tvkey").value=key();$("savekey").onclick=function(){try{localStorage.setItem("htTvKey",$("tvkey").value.trim())}catch(e){}load();};
+function load(){if(!key()){say("TV-Schlüssel eingeben",true);return;}api("GET","/plugins").then(function(r){state.plugins=r.plugins;state.core=r.core;tabs();show();}).catch(function(e){say("Fehler: "+e.message,true);});}
+function health(p){if(!p.enabled)return "off";var ok=p.processes.every(function(x){return x.running&&x.registered;});return ok?"ok":"bad";}
+function tabs(){var t=$("tabs");t.textContent="";[{id:"core",name:"Kern"}].concat(state.plugins).forEach(function(p){var dot=el("span",{cls:"dot "+(p.id==="core"?(state.core.every(function(c){return c.running;})?"ok":"bad"):health(p))});
+ t.appendChild(el("div",{cls:"tab"+(state.tab===p.id?" on":""),onclick:function(){state.tab=p.id;tabs();show();}},[dot,document.createTextNode(p.name)]));});}
+function live(id,box){if(ws){try{ws.close()}catch(e){}ws=null;}if(!key())return;
+ ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/plugins/"+id+"/live",["hmt."+key()]);
+ ws.onmessage=function(m){var d=JSON.parse(m.data),line;if(d.kind==="log")line=el("div",{text:d.line});else if(d.kind==="event")line=el("div",{cls:"ev",text:"• "+d.event.time.slice(11,19)+" "+d.event.source+" "+d.event.type+(d.event.data?" "+JSON.stringify(d.event.data).slice(0,200):"")});else return;
+  box.appendChild(line);while(box.childNodes.length>300)box.removeChild(box.firstChild);box.scrollTop=box.scrollHeight;};
+ ws.onclose=function(){box.appendChild(el("div",{cls:"er",text:"— Live-Verbindung beendet —"}));};}
+function show(){var v=$("view");v.textContent="";if(state.tab==="core")return core(v);var p=state.plugins.filter(function(x){return x.id===state.tab;})[0];if(p)plugin(v,p);}
+// ---- Core tab: overlay core, install, audit, overlay test ----
+function core(v){
+ var rows=state.core.map(function(c){return el("tr",{},[el("td",{text:c.id}),el("td",{text:c.running?"läuft (PID "+c.pid+")":"gestoppt"}),el("td",{text:c.heartbeat?c.heartbeat.slice(11,19):"–"}),el("td",{text:c.error||""})]);});
+ v.appendChild(el("section",{},[el("h2",{text:"Kernprozesse"}),el("table",{},[el("tr",{},[el("th",{text:"Prozess"}),el("th",{text:"Zustand"}),el("th",{text:"Heartbeat"}),el("th",{text:"Fehler"})])].concat(rows))]));
+ var file=el("input",{type:"file",accept:".hmtp"});
+ v.appendChild(el("section",{},[el("h2",{text:"Plugin installieren"}),el("p",{cls:"hint",text:"Signierte Pakete (.hmtp). Der Server prüft Signatur, Prüfsummen und Manifest vor dem Installieren."}),file,
+  el("div",{cls:"row"},[el("button",{text:"installieren",onclick:function(){var f=file.files[0];if(!f)return;f.arrayBuffer().then(function(b){return api("POST","/plugins/install",b,true);}).then(function(r){say("Installiert: "+r.id+" "+r.version);load();}).catch(function(e){say("Fehler: "+e.message,true);});}})])]));
+ var audit=el("table");v.appendChild(el("section",{},[el("h2",{text:"Zugriffe auf Geheimnisse"}),el("p",{cls:"hint",text:"Nur Zeit, Plugin, Name und Ergebnis – nie Werte."}),audit]));
+ api("GET","/plugins/audit").then(function(r){audit.appendChild(el("tr",{},[el("th",{text:"Zeit"}),el("th",{text:"Plugin"}),el("th",{text:"Geheimnis"}),el("th",{text:"Ergebnis"})]));r.secretAccess.slice(0,30).forEach(function(a){audit.appendChild(el("tr",{},[el("td",{text:a.time.replace("T"," ").slice(0,19)}),el("td",{text:a.plugin}),el("td",{text:a.secret}),el("td",{text:a.action})]));});});
+ v.appendChild(el("section",{},[el("h2",{text:"Overlay testen"}),el("div",{cls:"row"},[el("button",{text:"Testkarte",onclick:function(){api("POST","/overlay/card",{title:"hack-my-tizen",text:"Testkarte vom Kern",icon:"info",seconds:6}).then(function(){say("Karte gesendet");});}}),
+  el("button",{cls:"secondary",text:"Symbol: zuhören",onclick:function(){api("POST","/overlay/state",{state:"listening"});setTimeout(function(){api("POST","/overlay/state",{state:"hidden"});},3000);}})])]));
+ var box=el("div",{cls:"term"});v.appendChild(el("section",{},[el("h2",{text:"Live: Kern"}),box]));live("core",box);
+}
+// ---- Plugin tab: switch, status, settings (by registered UI or manifest), secrets, actions, live ----
+function plugin(v,p){
+ var sw=el("input",{type:"checkbox"});sw.checked=p.enabled;sw.onchange=function(){api("POST","/plugins/"+p.id+"/"+(sw.checked?"enable":"disable"),{}).then(function(){say(p.name+(sw.checked?" aktiviert":" deaktiviert"));setTimeout(load,1500);}).catch(function(e){sw.checked=!sw.checked;say("Fehler: "+e.message,true);});};
+ var st=p.processes.map(function(x){return x.name+": "+(x.running?"läuft":"gestoppt")+(x.registered?", angemeldet":"")+(x.heartbeat?", Heartbeat "+x.heartbeat.slice(11,19):"")+(x.webhook?", Webhook":"")+(x.error?" – "+x.error:"");}).join(" · ");
+ v.appendChild(el("section",{},[el("div",{cls:"head"},[el("div",{},[el("div",{cls:"title",text:p.name}),el("div",{cls:"meta",text:"v"+p.version+(p.depends.length?" · braucht "+p.depends.join(", "):"")+(p.blocked?" · "+p.blocked:"")})]),el("label",{cls:"switch"},[sw,el("span")])]),
+  el("p",{cls:"hint",text:st||"keine Prozesse"})]));
+ api("GET","/plugins/"+p.id+"/settings").then(function(values){
+  var form={},sections=p.ui&&p.ui.sections?p.ui.sections:[{title:"Einstellungen",fields:Object.keys(p.settings).concat(p.secrets.map(function(s){return s.name;}))}];
+  sections.forEach(function(sec){var box=el("section",{},[el("h2",{text:sec.title}),sec.hint?el("p",{cls:"hint",text:sec.hint}):null]);
+   sec.fields.forEach(function(name){var secret=p.secrets.filter(function(s){return s.name===name;})[0];
+    if(secret){var inp=el("input",{type:"password",autocomplete:"new-password",placeholder:secret.stored?"gespeichert"+(secret.updated?" am "+secret.updated.slice(0,10):"")+" – leer lassen zum Behalten":"nicht gesetzt"});
+     box.appendChild(el("label",{text:secret.label}));box.appendChild(el("div",{cls:"row"},[inp,el("button",{cls:"secondary",text:"speichern",onclick:function(){if(!inp.value)return;api("POST","/plugins/"+p.id+"/secrets",{name:name,value:inp.value}).then(function(){inp.value="";say("Geheimnis gespeichert");load();}).catch(function(e){say("Fehler: "+e.message,true);});}})]));return;}
+    var f=p.settings[name];if(!f)return;
+    if(sec.widget==="rules"&&f.type==="json"){form[name]=rules(box,values[name]||[]);return;}
+    form[name]=field(box,name,f,values[name]);});
+   v.appendChild(box);});
+  v.appendChild(el("div",{cls:"row"},[el("button",{text:"Einstellungen speichern",onclick:function(){var body={};try{Object.keys(form).forEach(function(k){body[k]=form[k]();});}catch(e){say(e.message,true);return;}
+   api("POST","/plugins/"+p.id+"/settings",body).then(function(){say("Gespeichert – das Plugin übernimmt die Werte");}).catch(function(e){say("Fehler: "+e.message,true);});}})].concat(p.actions.map(function(a){return el("button",{cls:"secondary",text:a,onclick:function(){api("POST","/plugins/"+p.id+"/actions/"+a,{}).then(function(){say("Aktion "+a+" ausgelöst");});}});}))));
+  if(!p.ui||p.ui.live!==false){var term=el("div",{cls:"term"});v.appendChild(el("section",{},[el("h2",{text:"Live: Protokoll & Ereignisse"}),term]));live(p.id,term);}
+ }).catch(function(e){say("Fehler: "+e.message,true);});
+}
+function field(box,name,f,value){
+ box.appendChild(el("label",{text:f.label||name}));
+ if(f.type==="bool"){var c=el("input",{type:"checkbox"});c.checked=!!value;box.appendChild(el("label",{cls:"switch small"},[c,el("span")]));return function(){return c.checked;};}
+ if(f.type==="enum"){var s=el("select");f.values.forEach(function(x){s.appendChild(el("option",{value:x,text:x}));});s.value=value;box.appendChild(s);return function(){return s.value;};}
+ if(f.type==="json"){var t=el("textarea");t.value=JSON.stringify(value,null,1);box.appendChild(t);return function(){try{return JSON.parse(t.value||"null");}catch(e){throw new Error((f.label||name)+": kein gültiges JSON");}};}
+ var i=el("input",{type:f.type==="int"||f.type==="number"?"number":"text",step:f.type==="number"?"any":"1"});if(f.min!==undefined)i.min=f.min;if(f.max!==undefined)i.max=f.max;i.value=value===null||value===undefined?"":value;box.appendChild(i);
+ return function(){return f.type==="int"?parseInt(i.value,10):f.type==="number"?Number(i.value):i.value.trim();};
+}
+// Rules editor (notifications) with JSON export and import.
+var ICONS=["info","lock","unlock","fish","washer","dryer","dishwasher","oven","bell","alarm","warning","water","package","vacuum","door","trash"];
+function rules(box,list){
+ var items=list.map(function(r){return Object.assign({},r);}),holder=el("div");
+ function render(){holder.textContent="";items.forEach(function(r,n){
+  function inp(k,ph,cls){var i=el("input",{placeholder:ph});if(cls)i.className=cls;i.value=r[k]===undefined?"":r[k];i.oninput=function(){r[k]=k==="seconds"?parseInt(i.value,10):i.value;};return i;}
+  var sel=el("select");ICONS.forEach(function(x){sel.appendChild(el("option",{value:x,text:x}));});sel.value=r.icon||"info";sel.onchange=function(){r.icon=sel.value;};
+  holder.appendChild(el("div",{cls:"rule"},[inp("entity","lock.haustur"),inp("to","unlocked"),inp("seconds","8"),inp("title","Titel","wide"),sel,inp("text","Text (optional)","wide"),
+   el("button",{cls:"secondary",text:"entfernen",onclick:function(){items.splice(n,1);render();}})]));});}
+ render();box.appendChild(el("p",{cls:"hint",text:items.length+" Regeln · Zustand z. B. unlocked/present, attr:last_triggered, event, event:person, date:tomorrow:15-24 · Text: {state}, {value}, {attr:name}"}));box.appendChild(holder);
+ var file=el("input",{type:"file",accept:".json,application/json"});file.style.display="none";
+ file.onchange=function(){var f=file.files[0];if(!f)return;f.text().then(function(t){var data=JSON.parse(t);var list=Array.isArray(data)?data:data.notifications;if(!Array.isArray(list))throw new Error("JSON enthält keine Regelliste");items=list.map(function(r){return Object.assign({},r);});render();say(items.length+" Regeln importiert – zum Übernehmen speichern");}).catch(function(e){say("Import: "+e.message,true);});};
+ box.appendChild(el("div",{cls:"row"},[el("button",{cls:"secondary",text:"+ Regel",onclick:function(){items.push({entity:"",to:"",title:"",text:"",icon:"info",seconds:8});render();}}),
+  el("button",{cls:"secondary",text:"JSON exportieren",onclick:function(){var a=el("a",{href:URL.createObjectURL(new Blob([JSON.stringify({notifications:items},null,1)],{type:"application/json"})),download:"hack-my-tizen-regeln.json"});document.body.appendChild(a);a.click();a.remove();}}),
+  el("button",{cls:"secondary",text:"JSON importieren",onclick:function(){file.click();}}),file]));
+ return function(){return items;};
+}
+load();setInterval(function(){if(document.visibilityState==="visible")api("GET","/plugins").then(function(r){state.plugins=r.plugins;state.core=r.core;tabs();}).catch(function(){});},15000);
+</script></main></body></html>

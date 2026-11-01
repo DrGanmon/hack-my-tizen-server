@@ -7,6 +7,7 @@ test:
 	python3 tests/helper_output_test.py
 	node tests/assistant.test.cjs
 	node tests/plugins.test.cjs
+	node tests/ws.test.cjs
 test-hdr-auto:
 	python3 tests/hdr_auto_test.py
 test-hdr:

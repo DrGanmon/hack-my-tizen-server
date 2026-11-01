@@ -45,6 +45,18 @@ function validateManifest(m){
  var actions=m.actions||[];if(!Array.isArray(actions)||actions.length>16||!actions.every(function(a){return NAME_RE.test(a);}))fail('manifest actions invalid');
  return m;
 }
+// ---- Plugin UI description (registered at runtime; values are still checked against the signed manifest) ----
+// {"sections":[{"title":"…","fields":["setting or secret name",…],"widget":"rules"|undefined,"hint":"…"}],"live":true}
+function validateUi(m,ui){
+ if(!isObject(ui)||!Array.isArray(ui.sections)||ui.sections.length>12||JSON.stringify(ui).length>32768)fail('ui invalid');
+ var known=Object.keys(m.settings||{}).concat(Object.keys(m.secrets||{}));
+ return {live:ui.live!==false,sections:ui.sections.map(function(sec){
+  if(!isObject(sec)||typeof sec.title!=='string'||!sec.title||sec.title.length>60||/[<>]/.test(sec.title))fail('ui section title');
+  if(!Array.isArray(sec.fields)||sec.fields.length>20||!sec.fields.every(function(f){return known.indexOf(f)>=0;}))fail('ui fields must be manifest settings or secrets');
+  if(sec.widget!==undefined&&['rules'].indexOf(sec.widget)<0)fail('ui widget');
+  if(sec.hint!==undefined&&(typeof sec.hint!=='string'||sec.hint.length>300||/[<>]/.test(sec.hint)))fail('ui hint');
+  return {title:sec.title,fields:sec.fields,widget:sec.widget,hint:sec.hint};})};
+}
 // ---- Settings ----
 function coerce(f,v){
  if(f.type==='int'){var n=Number(v);if(!Number.isInteger(n))throw Error('must be an integer');if(f.min!==undefined&&n<f.min||f.max!==undefined&&n>f.max)throw Error('out of range');return n;}
@@ -110,7 +122,18 @@ module.exports=function(opts){
  function publish(source,type,data,target){
   var e={seq:++seq,time:new Date(now()).toISOString(),source:source,type:type,target:target||null,data:data===undefined?null:data};
   events.push(e);if(events.length>300)events.shift();
-  var ready=waiters;waiters=[];ready.forEach(function(w){w();});return e;
+  var ready=waiters;waiters=[];ready.forEach(function(w){w();});
+  // Webhook: registered processes get their events pushed (the long-poll stays available as a fallback).
+  Object.keys(procs).forEach(function(k){var r=procs[k],id=k.split('/')[0];if(r.webhook&&r.pid&&e.source!==id&&(e.target===null||e.target===id))deliver(r,e);});
+  live.forEach(function(l){if(e.source===l.id||e.target===l.id||(e.target===null&&e.source==='core'))l.send({kind:'event',event:e});});
+  return e;
+ }
+ var live=[];
+ // POST to a plugin's local webhook, authenticated with its process token (the plugin checks it).
+ function deliver(r,e){
+  try{var u=new (require('url').URL)(r.webhook),body=Buffer.from(JSON.stringify(e));
+   var q=require('http').request({host:'127.0.0.1',port:Number(u.port),path:u.pathname,method:'POST',timeout:5000,headers:{'Content-Type':'application/json','Content-Length':body.length,'Authorization':'Bearer '+r.token}},function(res){res.resume();r.webhookStatus=res.statusCode;});
+   q.on('error',function(err){r.webhookStatus='error '+err.code;});q.on('timeout',function(){q.destroy();});q.end(body);}catch(x){r.webhookStatus='error';}
  }
  function eventsFor(id,since){return events.filter(function(e){return e.seq>since&&e.source!==id&&(e.target===null||e.target===id);});}
  // The firmware limits SDK command lines to roughly 430 characters and only runs signed script files (UEP), so
@@ -156,7 +179,7 @@ module.exports=function(opts){
   finally{try{fs.unlinkSync(handover);}catch(e){}}
   var m=/HMT_PID=([0-9]+)/.exec(String(out));if(!m)throw Error('process '+k+' did not start: '+String(out).slice(-300));
   Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});tokens[token]={id:id,name:p.name,key:k,core:!!coreEntry};
-  var r=procs[k]=procs[k]||{failures:0};r.pid=Number(m[1]);r.started=now();r.registered=null;r.heartbeat=null;r.status=null;r.next=0;
+  var r=procs[k]=procs[k]||{failures:0};r.pid=Number(m[1]);r.started=now();r.registered=null;r.heartbeat=null;r.status=null;r.next=0;r.token=token;r.webhook=null;r.webhookStatus=null;
   return r;
  }
  function alive(pid){try{fs.accessSync('/proc/'+pid);return true;}catch(e){return false;}}
@@ -223,7 +246,7 @@ module.exports=function(opts){
    var m=manifest(id)||{},info=state.plugins[id];
    return {id:id,name:m.name||id,version:m.version||info.version,enabled:!!info.enabled,blocked:info.blocked||null,depends:m.depends||[],actions:m.actions||[],
     settings:m.settings||{},secrets:Object.keys(m.secrets||{}).map(function(n){var e=(store[id]||{})[n];return {name:n,label:(m.secrets[n].label||n),stored:!!e,updated:e?e.updated:null};}),uses_secrets:m.uses_secrets||[],
-    processes:(m.processes||[]).map(function(p){var r=procs[key(id,p.name)]||{};return {name:p.name,pid:r.pid||null,running:!!(r.pid&&alive(r.pid)),registered:r.registered?new Date(r.registered).toISOString():null,heartbeat:r.heartbeat?new Date(r.heartbeat).toISOString():null,status:r.status||null,failures:r.failures||0,error:r.error||null};})};
+    ui:info.ui||null,processes:(m.processes||[]).map(function(p){var r=procs[key(id,p.name)]||{};return {name:p.name,webhook:!!r.webhook,webhookStatus:r.webhookStatus||null,pid:r.pid||null,running:!!(r.pid&&alive(r.pid)),registered:r.registered?new Date(r.registered).toISOString():null,heartbeat:r.heartbeat?new Date(r.heartbeat).toISOString():null,status:r.status||null,failures:r.failures||0,error:r.error||null};})};
   });
  }
  // ---- Overlay commands (validated here, delivered to the overlay core by long-poll) ----
@@ -254,7 +277,11 @@ module.exports=function(opts){
  async function runtime(req,url,body){
   var who=caller(req);if(!who){var e=new Error('Unauthorized');e.status=401;throw e;}
   var r=procs[who.key];
-  if(req.method==='POST'&&url==='/hmt/v1/register'){if(!isObject(body))fail('body');r.registered=now();r.heartbeat=now();r.version=String(body.version||'').slice(0,20);r.capabilities=Array.isArray(body.capabilities)?body.capabilities.slice(0,16).map(String):[];publish(who.id,who.id+'.registered',{process:who.name});return who.core?{ok:true,core:who.id,since:seq,overlaySince:overlaySeq}:{ok:true,plugin:who.id,process:who.name,settings:getSettings(who.id),since:seq};}
+  if(req.method==='POST'&&url==='/hmt/v1/register'){if(!isObject(body))fail('body');r.registered=now();r.heartbeat=now();
+   // Optional: a local webhook for pushed settings/events and the plugin's UI description for the setup page.
+   if(body.webhook!==undefined){if(typeof body.webhook!=='string'||!/^http:\/\/127\.0\.0\.1:[0-9]{2,5}\/[A-Za-z0-9\/_-]{0,40}$/.test(body.webhook))fail('webhook must be http://127.0.0.1:<port>/<path>');r.webhook=body.webhook;}
+   if(body.ui!==undefined&&!who.core){var ui=validateUi(manifest(who.id),body.ui);state.plugins[who.id].ui=ui;saveState();}
+   r.version=String(body.version||'').slice(0,20);r.capabilities=Array.isArray(body.capabilities)?body.capabilities.slice(0,16).map(String):[];publish(who.id,who.id+'.registered',{process:who.name});return who.core?{ok:true,core:who.id,since:seq,overlaySince:overlaySeq}:{ok:true,plugin:who.id,process:who.name,settings:getSettings(who.id),since:seq};}
   if(req.method==='POST'&&url==='/hmt/v1/heartbeat'){var s=JSON.stringify(body&&body.status!==undefined?body.status:null);if(s.length>4096)fail('status too large');r.heartbeat=now();r.failures=0;r.status=JSON.parse(s);return {ok:true};}
   // Overlay core: long-poll for the commands plugins queued.
   var oc=/^\/hmt\/v1\/core\/overlay\/commands\?since=([0-9]{1,12})(?:&wait=([0-9]{1,2}))?$/.exec(url);
@@ -301,10 +328,23 @@ module.exports=function(opts){
   if(req.method==='POST'&&m[4]){var man=manifest(id);if(!man||(man.actions||[]).indexOf(m[4])<0)fail('unknown action');return publish('core','action',{name:m[4],data:isObject(body)?body:null},id);}
   var e3=new Error('Not found');e3.status=404;throw e3;
  }
+ // Live view for the setup page (websocket relayed by the server): the plugin's events and the tail of its process
+ // logs. Returns a function that ends the subscription.
+ function subscribe(id,send){
+  var m=id==='core'?{processes:[]}:manifest(id);if(!m)fail('plugin not installed');
+  var l={id:id,send:send},offsets={};live.push(l);
+  var files=id==='core'?core.map(function(c){return path.join(runDir,c.id+'-'+c.id+'.log');}):(m.processes||[]).map(function(p){return path.join(runDir,id+'-'+p.name+'.log');});
+  function poll(first){files.forEach(function(f){try{var size=fs.statSync(f).size,from=offsets[f]===undefined?Math.max(0,size-4000):offsets[f];if(size<from)from=0;
+   if(size>from){var fd=fs.openSync(f,'r'),buf=Buffer.alloc(Math.min(size-from,65536));fs.readSync(fd,buf,0,buf.length,from);fs.closeSync(fd);offsets[f]=from+buf.length;
+    buf.toString('utf8').split('\n').filter(function(x){return x&&!/^ERR<|ecore_wl2|efl_ui_win/.test(x);}).slice(first?-40:-200).forEach(function(line){send({kind:'log',file:path.basename(f),line:line.slice(0,500)});});}
+   else offsets[f]=size;}catch(e){}});}
+  poll(true);var t=setInterval(function(){poll(false);},1000);
+  return function(){clearInterval(t);var i=live.indexOf(l);if(i>=0)live.splice(i,1);};
+ }
  var timer=null;
  function autoStart(intervalMs){if(timer)return;timer=setInterval(function(){tick().catch(function(){});},intervalMs||5000);setTimeout(function(){tick().catch(function(){});},1000);}
  function enabled(id){return !!(state.plugins[id]&&state.plugins[id].enabled&&manifest(id));}
- return {enabled:enabled,overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
+ return {subscribe:subscribe,enabled:enabled,overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
   _tokens:tokens,_procs:procs};
 };
 module.exports.parsePackage=parsePackage;

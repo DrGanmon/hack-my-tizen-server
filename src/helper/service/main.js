@@ -59,6 +59,8 @@ function runSDKNow(script){
 function reply(res,code,value){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization,Content-Type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(value));}
 http.createServer(async function(req,res){
  if(req.method==='OPTIONS'){reply(res,204,{});return;}
+ // hack-my-tizen setup page (static, no secrets): tabs for the core and every installed plugin.
+ if(req.method==='GET'&&(req.url==='/hmt'||req.url==='/hmt/')){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' blob: data:"});res.end(fs.readFileSync(path.join(__dirname,'hmt-ui.html')));return;}
  // Plugin runtime API: authenticated by the per-process token the supervisor handed to the plugin.
  if(req.url.indexOf('/hmt/v1/')===0){
   try{var rbody=req.method==='POST'?await readBody(req,65536,false):null;reply(res,200,await plugins.runtime(req,req.url,rbody));}
@@ -187,4 +189,13 @@ http.createServer(async function(req,res){
   }
   reply(res,404,{error:'Not found'});
  }catch(e){reply(res,500,{error:String(e.message||e)});}
-}).listen(8097,'0.0.0.0');
+}).listen(8097,'0.0.0.0').on('upgrade',function(req,socket){
+ // Live view websocket: /plugins/<id>/live or /plugins/core/live; the TV key comes as subprotocol "hmt.<key>",
+ // since browsers cannot set headers on websockets.
+ var m=/^\/plugins\/([a-z][a-z0-9-]{1,31})\/live$/.exec(req.url||'');
+ var offered=String(req.headers['sec-websocket-protocol']||'').split(',').map(function(x){return x.trim();});
+ var granted=offered.filter(function(x){return x==='hmt.'+captureToken||x==='hmt.'+token;})[0];
+ if(!m||!granted){socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');return;}
+ var conn=require('./ws.js').accept(req,socket,granted);if(!conn)return;
+ try{var stop=plugins.subscribe(m[1],conn.send);conn.onClose(stop);}catch(e){conn.send({kind:'error',error:String(e.message||e)});conn.close();}
+});
