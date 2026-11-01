@@ -34,6 +34,9 @@ function validateManifest(m){
   if(p.run[0]!=='dotnet'&&!FILE_RE.test(p.run[0]))fail('process '+p.name+': program must be dotnet or a plugin file');
   if(p.restart!==undefined&&['always','never'].indexOf(p.restart)<0)fail('process '+p.name+': restart');
   if(p.heartbeat!==undefined&&!(Number.isInteger(p.heartbeat)&&p.heartbeat>=5&&p.heartbeat<=600))fail('process '+p.name+': heartbeat 5-600 s');
+  // Process name some TV libraries check (the capture library only serves /usr/bin/tzcapturesample, as the helper
+  // has always started the runner); only plain names under /usr/bin.
+  if(p.argv0!==undefined&&!/^\/usr\/bin\/[a-z0-9_-]{1,40}$/.test(p.argv0))fail('process '+p.name+': argv0');
  });
  var apps=m.apps||[];if(!Array.isArray(apps)||apps.length>2)fail('manifest apps invalid');
  apps.forEach(function(a){if(!isObject(a)||!FILE_RE.test(a.tpk||'')||!/\.tpk$/.test(a.tpk)||!APP_RE.test(a.id||'')||!APP_RE.test(a.package||'')||['with-process','never'].indexOf(a.launch||'never')<0)fail('app invalid');});
@@ -171,11 +174,11 @@ module.exports=function(opts){
   fs.writeFileSync(handover,token,{mode:0o644});
   // Environment: HMT_ROOT, HMT_PLUGIN, HMT_PROCESS; the working directory is the plugin directory. The token is at
   // $HMT_ROOT/secrets/<plugin>/.token-<process>, secrets at $HMT_ROOT/secrets/<plugin>/<name> (both 0600).
-  var program=p.run[0]==='dotnet'?'/usr/bin/dotnet':'./'+p.run[0],args=p.run.slice(1).map(quote).join(' '),rel=coreEntry?path.relative(root,dir):'plugins/'+id;
+  var program=p.run[0]==='dotnet'?'/usr/bin/dotnet':'./'+p.run[0],args=p.run.slice(1).map(quote).join(' '),launch=p.argv0?'bash -c '+quote('exec -a '+p.argv0+' '+program+(args?' '+args:''))+' x':program+(args?' '+args:''),rel=coreEntry?path.relative(root,dir):'plugins/'+id;
   var out;
   // Two short calls (command length limit): hand over the token, then start the process.
   try{await runSDK(inRoot('umask 077&&mkdir -p secrets/'+id+' data/'+id+'&&cp '+h+' secrets/'+id+'/.token-'+p.name+';rm -f '+h));
-   out=await runSDK('cd '+quote(path.join(root,rel))+'&&HMT_ROOT='+quote(root)+' HMT_PLUGIN='+id+' HMT_PROCESS='+p.name+' setsid '+program+(args?' '+args:'')+' </dev/null >'+quote(path.relative(path.join(root,rel),path.join(runDir,id+'-'+p.name+'.log')))+' 2>&1 & echo HMT_PID=$!');}
+   out=await runSDK('cd '+quote(path.join(root,rel))+'&&HMT_ROOT='+quote(root)+' HMT_PLUGIN='+id+' HMT_PROCESS='+p.name+' setsid '+launch+' </dev/null >'+quote(path.relative(path.join(root,rel),path.join(runDir,id+'-'+p.name+'.log')))+' 2>&1 & echo HMT_PID=$!');}
   finally{try{fs.unlinkSync(handover);}catch(e){}}
   var m=/HMT_PID=([0-9]+)/.exec(String(out));if(!m)throw Error('process '+k+' did not start: '+String(out).slice(-300));
   Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});tokens[token]={id:id,name:p.name,key:k,core:!!coreEntry};

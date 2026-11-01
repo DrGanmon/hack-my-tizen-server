@@ -41,8 +41,10 @@ function el(tag,attrs,kids){var e=document.createElement(tag);Object.keys(attrs|
 function key(){try{return localStorage.getItem("htTvKey")||""}catch(e){return ""}}
 function say(t,bad){var m=$("msg");m.textContent=t;m.className=bad?"err":"";m.style.display="block";clearTimeout(say.t);say.t=setTimeout(function(){m.style.display="none"},4000);}
 function api(method,path,body,raw){return fetch(path,{method:method,headers:Object.assign({"Authorization":"Bearer "+key()},raw?{"Content-Type":"application/octet-stream"}:{"Content-Type":"application/json"}),body:body===undefined?undefined:(raw?body:JSON.stringify(body))}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||r.status);return j;});});}
-$("tvkey").value=key();$("savekey").onclick=function(){try{localStorage.setItem("htTvKey",$("tvkey").value.trim())}catch(e){}load();};
-function load(){if(!key()){say("TV-Schlüssel eingeben",true);return;}api("GET","/plugins").then(function(r){state.plugins=r.plugins;state.core=r.core;tabs();show();}).catch(function(e){say("Fehler: "+e.message,true);});}
+$("tvkey").value=key();$("savekey").onclick=function(){try{localStorage.setItem("htTvKey",$("tvkey").value.trim())}catch(e){}load();};$("tvkey").onkeydown=function(e){if(e.key==="Enter")$("savekey").onclick();};
+// Without a key or on errors the view says so permanently (a short toast alone looked like an empty page).
+function notice(text){$("tabs").textContent="";var v=$("view");v.textContent="";v.appendChild(el("section",{},[el("h2",{text:"Hinweis"}),el("p",{text:text})]));}
+function load(){if(!key()){notice("Bitte oben den TV-Schlüssel eingeben (Capture-Token des Starthelfers) und auf „verbinden“ klicken. Er wird nur in diesem Browser gespeichert.");return;}api("GET","/plugins").then(function(r){state.plugins=r.plugins;state.core=r.core;tabs();show();}).catch(function(e){notice(e.message==="Unauthorized"?"Der TV-Schlüssel stimmt nicht. Bitte prüfen und erneut verbinden.":"Der TV antwortet nicht wie erwartet: "+e.message);});}
 function health(p){if(!p.enabled)return "off";var ok=p.processes.every(function(x){return x.running&&x.registered;});return ok?"ok":"bad";}
 function tabs(){var t=$("tabs");t.textContent="";[{id:"core",name:"Kern"}].concat(state.plugins).forEach(function(p){var dot=el("span",{cls:"dot "+(p.id==="core"?(state.core.every(function(c){return c.running;})?"ok":"bad"):health(p))});
  t.appendChild(el("div",{cls:"tab"+(state.tab===p.id?" on":""),onclick:function(){state.tab=p.id;tabs();show();}},[dot,document.createTextNode(p.name)]));});}
