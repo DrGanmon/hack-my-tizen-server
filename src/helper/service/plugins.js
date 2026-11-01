@@ -372,7 +372,11 @@ module.exports=function(opts){
  // files may be replaced, so they are ended before anything is started again. Only PIDs this server recorded.
  async function cleanupPrevious(){
   var old=state.pids||{},pids=Object.keys(old).map(function(k){return old[k];}).filter(function(pid){return Number.isInteger(pid)&&pid>1&&alive(pid);});
-  state.pids={};saveState();if(!pids.length)return [];
+  state.pids={};saveState();
+  // Core processes are ours alone and also matched by program name (covers servers that did not record PIDs yet).
+  var named=core.filter(function(c){return c.match&&/^\[[A-Za-z]\][A-Za-z0-9.]{1,40}$/.test(c.match);}).map(function(c){return c.match;});
+  if(named.length)try{await runSDK(named.map(function(m){return "pkill -f '"+m+"'";}).join('; ')+'; true');}catch(e){}
+  if(!pids.length)return [];
   try{await runSDK(killTree(pids));}catch(e){}
   publish('core','core.cleanup',{pids:pids});return pids;
  }
