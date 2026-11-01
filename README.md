@@ -1,31 +1,50 @@
-# Samsung-TV: HyperTizen / Tizen 6 und HyperHDR
+# hack-my-tizen: Samsung-TV (Tizen 6) mit Ambilight, Sprachassistent und Home Assistant
 
-Dieser Ordner enthält den reproduzierbaren Stand vom **29.10.2026** für den Samsung QE65QN85AATXXH (QN85A, Tizen 6.0), einschließlich der tatsächlich verwendeten Signaturdateien, Zugriffsschlüssel und einer lokalen Build-Umgebung. Die Entwicklungsschritte sind nachträglich in thematischen Commits dokumentiert; die Commit-Zeitpunkte entsprechen der Repository-Anlage.
+Eigene Erweiterungen für den Samsung QE65QN85AATXXH (QN85A, Tizen 6.0), aufgebaut als **hack-my-tizen-Server mit
+Plugins**. Ursprung ist HyperTizen (Bildaufnahme → HyperHDR); daraus sind ein Plugin-Server, ein gemeinsames Overlay
+und weitere Plugins geworden. Architektur und Schnittstellen: **`docs/ARCHITECTURE.md`**.
 
 ## Aktueller Aufbau
 
-TV → HyperHDR auf dem Intel-Server → WLED „TV Light“.
+```
+hack-my-tizen-Server (WGT „HyperTizen Starthelfer“, Node.js, Port 8097)
+├─ Kern: Anmeldung, Plugin-Verwaltung (signierte Pakete), Supervisor, Einstellungen, Secret-Broker, Ereignisse
+├─ Overlay-Kern (eigener Prozess): Sprachsymbol, Infokarten, Bild-Panels oben rechts
+├─ Weboberfläche http://<TV-IP>:8097/hmt – je Plugin ein Tab (Schalter, Einstellungen, Live-Protokoll)
+└─ /capture/* für die HyperTizen-UI-App (über das Plugin ambilight)
 
-Die tatsächlichen IP-Adressen und das Geräteprofil stehen in **`.private/settings.json`**. Der bisherige Raspberry Pi ist als Ausgabegerät deaktiviert und für diesen Aufbau nicht mehr erforderlich. Echte Netzwerkadressen stehen nur im privaten Profil und in den privaten Sicherungen.
+Plugins (einzeln installierbar, .hmtp-Pakete)
+├─ ambilight      TV-Bild → HyperHDR → WLED „TV Light“ (SDR/PQ/HLG automatisch)
+├─ homeassistant  HA-Verbindung, Benachrichtigungsregeln, Klingel mit Livebild (go2rtc)
+└─ voice          Mikrofon + Echo-Unterdrückung, Wake-Word auf dem TV (openWakeWord), Home-Assistant-Assist
+```
 
-Bewährtes Profil für **YouTube direkt auf dem TV**:
+- **ambilight:** Capture-Modus 1 / VideoPost, Ziel 20 Bilder/s, Aufnahme 960 × 540, SDR als 64 × 36 PNG an
+  HyperHDR (Priorität 99), HDR als NV12/YUV über FlatBuffers mit getrennten PQ-/HLG-Tabellen (`docs/HDR.md`).
+  Der Runner läuft unter dem Prozessnamen `/usr/bin/tzcapturesample`, den Samsungs Aufnahmebibliothek verlangt.
+- **voice:** Aktivierungswort wählbar (Okay Nabu, Hey Jarvis, Alexa, Hey Mycroft, Hey Rhasspy oder eigenes
+  `.tflite`-Modell als Upload), Erkennung vollständig auf dem TV; danach Spracherkennung, Agent und Antwort über die
+  gewählte Home-Assistant-Pipeline. Die laufende App wird während der Antwort abgesenkt; „… stopp“ beendet Antwort,
+  Zuhören oder Klingelbild. Details: `docs/WAKE-ON-DEVICE.md`.
+- **homeassistant:** eine WebSocket-Verbindung zu Home Assistant; frei konfigurierbare Regeln (Zustand, Attribut,
+  Ereignis, Termin wie Müllabfuhr) erzeugen Karten; die Klingel zeigt das Kamerabild (go2rtc-MJPEG). Regeln lassen
+  sich auf der Seite als JSON exportieren und importieren. Details: `docs/OVERLAY.md`.
+- **Sicherheit:** Plugins sind signiert (Ed25519, Schlüssel unter `.private/signing/`), laufen mit eigenem
+  Prozess-Token und erreichen Geheimnisse (HA-Token, go2rtc-Passwort) nur über den Secret-Broker im privaten Speicher
+  des Servers. KI-Schlüssel bleiben in Home Assistant.
 
-- Capture-Modus **1 / VideoPost**, Aufnahmeziel **20 FPS**.
-- Vollständige Aufnahmeanforderung **960 × 540**, danach für SDR Reduktion auf **64 × 36** und PNG-Übertragung an HyperHDR, Priorität **99**. Für HDR gibt es einen umschaltbaren NV12-Pfad mit **256 × 144** über Port 19400; siehe `docs/HDR.md`. Die native HDR-/SDR-Erkennung wählt auf dem geprüften TV automatisch den Übertragungsweg; eine zusätzliche, mit Testclips geprüfte Abfrage zeigt SDR, HDR10/PQ oder HLG an. Das HDR-Farbprofil bleibt eine empirische Capture-Korrektur.
-- LED-Zuordnung, Farbverarbeitung und ggf. Glättung erfolgen in HyperHDR. Glättung war zum Zeitpunkt des Serverumzugs deaktiviert und wurde so übernommen.
-- TV-Entwicklermodus: **Host-PC-IP 127.0.0.1** für den laufenden lokalen Starthelfer.
-
-Die frühere Bildschirmaufnahme zeigte ungefähr alle zehn Sekunden 1–2 Sekunden lange Standbilder. VideoPost zusammen mit begrenzter Aufnahmerate beseitigte diese regelmäßigen Hänger im Test. Ein 60-Sekunden-Test und die Nutzerbeobachtung bestätigten das. Einzelne kurze Aufnahmeausreißer sind weiterhin möglich. Diese Aussage gilt für das getestete YouTube-Szenario, nicht pauschal für alle TV-Apps, HDMI-Signale oder HDR-Inhalte.
+Die tatsächlichen Adressen und das Geräteprofil stehen in **`.private/settings.json`**.
 
 ## Ordner und Git-Schutz
 
 | Bereich | Inhalt | Für Git vorgesehen? |
 |---|---|---|
-| `src/` | Capture-Runner, Starthelfer, UI, gemeinsamer Code; optionale Root-Payload-Quellen | Ja |
+| `src/` | Server (`src/helper`), Overlay-Kern (`src/core`), Plugins (`src/plugins`, Runner `src/runner`, Sprachdienst `src/diagnostics/echo`, Wake-Word-App `src/diagnostics/wake-native`), UI-App, optionale Root-Payload-Quellen | Ja |
 | `tools/`, `tests/`, `config/`, `licenses/`, `docs/` | Build, Einrichtung, Tests, öffentliche Vorlagen, Lizenzen | Ja |
 | `.private/` | Signaturen, Kennwortdateien, API-Schlüssel, echte Einstellungen, HyperHDR-Sicherungen | **Nein** |
 | `.local/` | .NET SDK, NuGet-Cache, Python-Bibliotheken, Build-Staging, Logs | **Nein** |
-| `dist/` | Signierte WGT-Dateien und Prüfsummen | **Nein** |
+| `dist/` | Signierte WGT-/TPK-Dateien und Prüfsummen | **Nein** |
+| `.local/plugins/` | Signierte Plugin-Pakete (`.hmtp`) | **Nein** |
 
 **Signierte WGT-Dateien enthalten die lokalen API-Schlüssel.** Sie sind ebenfalls privat und werden ignoriert. `.gitignore` gibt nur die vorgesehenen öffentlichen Projektteile frei und schließt Schlüssel-/Signatur-/Build-Dateien zusätzlich unabhängig vom Verzeichnis aus.
 
@@ -58,6 +77,14 @@ python3 tools/verify_packages.py
 
 Der Build läuft mit dem mitgelieferten Cache und deaktivierten NuGet-Feeds, also ohne Paket-Download und ohne Abhängigkeit vom ursprünglichen Codex-Arbeitsordner. Auf einem anderen Betriebssystem bzw. einer anderen CPU muss das lokale SDK durch ein passendes SDK ersetzt werden. Die eigentlichen TV-Payloads sind Framework-abhängige .NET-3.1-Assemblies.
 
+Plugins und Wake-Word-App:
+
+```sh
+python3 tools/build_plugin.py --init-key          # einmalig: Signierschlüssel (privat) anlegen
+python3 tools/build_wake_package.py --variant model --distributor ui --runtime xnnpack   # Wake-Word-App (TPK)
+python3 tools/build_plugins.py                    # .local/plugins/<id>-<version>.hmtp, mit Server-Prüfung
+```
+
 Ergebnis:
 
 - `dist/HyperTizen-Starthelfer.wgt`
@@ -82,25 +109,18 @@ Zertifikate können ablaufen und Samsung-Distributorzertifikate können an TV/DU
 
 ## Vorhandenen TV aktualisieren
 
-Die folgenden Befehle verbinden sich mit dem TV; `build` und `test` tun das nicht:
+Alle Eingriffe am TV nur nach den Regeln in `AGENTS.md` (vorher Zustand erfassen und Freigabe einholen).
 
 ```sh
+python3 tools/tv.py update-helper     # Server (Starthelfer) neu installieren; räumt alte Prozesse auf
 python3 tools/tv.py status
-python3 tools/tv.py update
-python3 tools/tv.py configure
 ```
 
-`update` überträgt die neu gebauten WGT-Dateien, installiert Starthelfer und UI und wendet anschließend das private Geräteprofil an. Der kurze Verbindungsabbruch während des Starthelfer-Updates wird berücksichtigt. `configure` setzt Capture-Modus, Aufnahmeziel und Größe, deaktiviert den diagnostischen direkten WLED-Ausgang und speichert das HyperHDR-Ziel. Der Profilwert `capture_enabled` entscheidet über den gewünschten Laufzustand. `hdr_automatic` aktiviert auf dem geprüften Tizen-6-TV die native HDR-/SDR-Erkennung; `hdr_enabled` setzt den manuellen Startwert, `hdr_profile` dessen PQ-/HLG-Profil. Die Automatik wählt getrennte, am VideoPost-Ausgang vermessene PQ- und HLG-Tabellen; LUT-Erzeugung und Serverinstallation sind unter `docs/HDR.md` beschrieben.
-
-Weitere Befehle:
-
-```sh
-python3 tools/tv.py start
-python3 tools/tv.py stop
-python3 tools/tv.py open-ui
-python3 tools/hyperhdr.py status
-python3 tools/hyperhdr.py backup
-```
+Plugins installiert und konfiguriert man auf **`http://<TV-IP>:8097/hmt`** (Tab „Kern“ → Plugin installieren, dann
+im Plugin-Tab Schalter, Einstellungen und Geheimnisse) oder per API (`POST /plugins/install` mit dem Paket,
+`POST /plugins/<id>/settings`, `POST /plugins/<id>/enable`, TV-Schlüssel als Bearer-Token). Das voice-Paket enthält die
+Wake-Word-App und installiert sie mit. `tools/tv.py configure|start|stop` wirken über `/capture/*` auf das Plugin
+ambilight.
 
 ## Erstinstallation nach Zurücksetzen des TV
 
@@ -117,21 +137,21 @@ Der lokale SDK-Startweg ist ein privilegierter Entwicklerzugriff. Im produktiv g
 
 ## Autostart und Grenzen
 
-Der Starthelfer ist mit `on-boot=true` und `auto-restart=true` registriert. Der Dienststart beim Booten wurde am TV beobachtet. Ab Version 0.3.1 überwacht der Dienst den gewünschten Capture-Zustand dauerhaft: verspätetes SDB, ein beendeter Runner oder ein später verfügbarer Server dürfen den Autostart nicht dauerhaft abschalten. Fehlversuche werden mit bis zu 30 Sekunden Abstand wiederholt. Manuelles Ausschalten deaktiviert diese Wiederanläufe.
+Der Server (Starthelfer) ist mit `on-boot=true` und `auto-restart=true` registriert und startet den Overlay-Kern und
+alle aktivierten Plugins; der Supervisor überwacht Heartbeats und startet ausgefallene Prozesse mit wachsender Wartezeit
+neu. Nach einem Server-Update beendet er zuerst die Prozesse der vorherigen Instanz. Ein Kaltstart des TV mit der neuen
+Struktur ist noch zu beobachten (frühere Messung: Dienst ~110 s nach dem Boot, siehe `docs/AUTOSTART.md`).
 
-Die Oberfläche zeigt den gespeicherten Einschaltwunsch auch während eines noch ausstehenden Starts an. Der Runner wartet bei fehlender Videoquelle und versucht Serververbindungen ohne das frühere Acht-Versuche-Limit erneut. Der automatische Prozessneustart und anschließend ein vollständiger TV-Neustart ohne manuelles Öffnen der HyperTizen-Apps wurden live bestätigt. Der neue Prozess startete rund 110 Sekunden nach dem Boot; HyperHDR bestätigte anschließend Bilder und WLED empfing vom neuen Server. Der Tizen-Dienst wird auf diesem TV erst relativ spät geladen. Siehe `docs/AUTOSTART.md`.
+Grenzen: Im echten Standby startet der TV das Hauptsystem neu, eigene Prozesse laufen dort nicht (`docs/AUDIO-STANDBY.md`).
+Der Hardware-Videoplayer verdrängt die Wiedergabe der Vordergrund-App, daher zeigt die Klingel MJPEG im Overlay.
+Kleinere native Aufnahmeanforderungen liefern einen Bildausschnitt statt einer Verkleinerung: **960 × 540 beibehalten.**
 
-Kleinere native Aufnahmeanforderungen wurden verworfen, weil sie einen Bildausschnitt statt einer zuverlässigen Vollbildverkleinerung lieferten. **960 540 beibehalten.** Die Ausgabeauflösung 64×36 ist davon unabhängig.
+## Diagnose und Hintergrund
 
-## Diagnose: Sprachassistent und Wake Word (in Arbeit)
-
-Ziel ist ein Aktivierungswort direkt auf dem TV mit dessen Mikrofon und Echo-Unterdrückung; Home Assistant übernimmt später Erkennung und Befehle. Der produktive Capture-Weg wird dafür nicht verändert. Alle TV-Tests laufen nur nach ausdrücklicher Freigabe (siehe `AGENTS.md`).
-
-- Mikrofon, TV-Tonreferenz und Echo-Unterdrückung: `docs/AUDIO-MICROPHONE.md`, `docs/AUDIO-CHANNELS.md`, `docs/AUDIO-AEC*.md`.
-- Home-Assistant-Spracherkennung als begrenzter Test: `docs/ASSIST-RECOGNITION-TEST.md`.
-- openWakeWord auf dem TV (eigene TFLite-Laufzeit, Testpaket, Featurekette, Messungen): `docs/WAKE-ON-DEVICE.md`.
-
-TensorFlow Lite, XNNPACK, openWakeWord-Modelle und das openwakeword-Referenzpaket werden nur lokal unter `.local/` geladen bzw. gebaut und nicht im Repository verteilt; Lizenzbedingungen vor einer Weitergabe prüfen.
+Mikrofon, TV-Tonreferenz und Echo-Unterdrückung: `docs/AUDIO-MICROPHONE.md`, `docs/AUDIO-CHANNELS.md`,
+`docs/AUDIO-AEC*.md`; Wake-Word auf dem TV: `docs/WAKE-ON-DEVICE.md`; private Samsung-Schnittstellen:
+`docs/PRIVATE-VOICE-APIS.md`. TensorFlow Lite, XNNPACK, openWakeWord-Modelle und das Referenzpaket werden nur lokal
+unter `.local/` geladen bzw. gebaut und nicht im Repository verteilt; Lizenzbedingungen vor einer Weitergabe prüfen.
 
 ## Herkunft
 
