@@ -33,6 +33,18 @@ function render(status){
             ? 'Capture läuft: '+status.width+'×'+status.height+' · '+(direct?status.sent+' Farbpakete gesendet':status.accepted+' Bilder bestätigt')+mode+activeProfile
             : status.enabled?'Automatischer Capture-Start wird wiederholt…':'Capture ausgeschaltet';
 }
+// Overview of the hack-my-tizen plugins (same key as the capture routes) and where all settings are made.
+async function plugins(){
+    document.getElementById('hmtHint').textContent='Alle Einstellungen (Plugins, Sprachassistent, Home Assistant): http://'+deviceIP+':8097/hmt';
+    try{
+        const response=await fetch('http://'+deviceIP+':8097/plugins',{headers:{Authorization:'Bearer '+window.HYPERTIZEN_CAPTURE_TOKEN}});
+        const result=await response.json();if(!response.ok)throw new Error(result.error||response.status);
+        document.getElementById('plugins').textContent=result.plugins.map(function(p){
+            const ok=p.processes.every(function(x){return x.running&&x.registered;});
+            return p.name+': '+(!p.enabled?'aus':ok?'läuft':'startet…');
+        }).join(' · ')||'Keine Plugins installiert';
+    }catch(error){document.getElementById('plugins').textContent='Plugins nicht abrufbar: '+error.message;}
+}
 async function refresh(){
     if(operation)return;
     try{render(await api('status'));}
@@ -60,5 +72,5 @@ function open(){
     const button=document.createElement('button');button.className='ssdpItem';button.textContent='HyperHDR 192.168.1.20:8090';
     button.onclick=async function(){operation=true;try{render(await api('server','POST',{url:'ws://192.168.1.20:8090'}));}catch(error){document.getElementById('captureStatus').textContent=error.message;}finally{operation=false;document.getElementById('enabled').focus();}};
     document.getElementById('ssdpItems').appendChild(button);
-    document.getElementById('enabled').focus();refresh();setInterval(refresh,2000);
+    document.getElementById('enabled').focus();refresh();setInterval(refresh,2000);plugins();setInterval(plugins,10000);
 }
