@@ -65,7 +65,7 @@ http.createServer(async function(req,res){
    if(req.method==='GET'&&req.url==='/assistant/service'){reply(res,200,voice.status());return;}
    if(req.method==='GET'&&req.url==='/assistant/pipelines'){reply(res,200,await voice.listPipelines());return;}
    if(req.method==='POST'){
-    var vbody='';for await(var vpart of req){vbody+=vpart;if(vbody.length>1024){reply(res,413,{error:'Too large'});return;}}var v=JSON.parse(vbody);
+    var vbody='';for await(var vpart of req){vbody+=vpart;if(vbody.length>16384){reply(res,413,{error:'Too large'});return;}}var v=JSON.parse(vbody);
     if(req.url==='/assistant/settings'){reply(res,200,await voice.updateSettings(v));return;}
     if(typeof v.enabled!=='boolean'){reply(res,400,{error:'Expected boolean enabled'});return;}
     reply(res,200,v.enabled?await voice.start():await voice.stop());return;
