@@ -25,8 +25,9 @@ voice.autoStart();
 capture.autoStart();
 // sdbd accepts only one connection at a time: all SDK commands of capture, voice and the plugin supervisor run one
 // after another instead of failing with "closed before handshake".
-var sdkQueue=Promise.resolve();
-function runSDK(script){var run=sdkQueue.then(function(){return runSDKNow(script);});sdkQueue=run.catch(function(){});return run;}
+// A connection right after the previous one can still be refused while sdbd tears the old one down: retry those.
+function runSDK(script){var run=(runSDK.queue||Promise.resolve()).then(function(){return attempt(3);});runSDK.queue=run.catch(function(){});return run;
+ function attempt(left){return runSDKNow(script).catch(function(e){if(left>1&&/closed before handshake|reset|ECONNRESET|ECONNREFUSED/i.test(String(e&&e.message||e)))return new Promise(function(r){setTimeout(r,1000);}).then(function(){return attempt(left-1);});throw e;});}}
 function runSDKNow(script){
  var id=crypto.randomBytes(8).toString('hex');
  var report='/home/owner/share/tmp/sdk_tools/ht-sdk-'+id+'.log';
