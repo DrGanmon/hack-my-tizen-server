@@ -54,6 +54,12 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  let reg=await p.runtime(req('POST'),'/hmt/v1/register',{pid:proc.pid,version:'1.0.0'});assert.equal(reg.plugin,'demo');
  assert.equal((await p.runtime(req('GET'),'/hmt/v1/settings')).fps,30);
  await assert.rejects(p.runtime(req('POST'),'/hmt/v1/events',{type:'other.x'}),/plugin id/);
+ // Reports: a small table per plugin for its tab, validated and readable through the admin API.
+ await p.runtime(req('POST'),'/hmt/v1/reports/requests',{title:'Letzte Anfragen',columns:['Zeit','Dauer'],rows:[['20:01:02',1.5],['20:00:00',null]]});
+ await assert.rejects(p.runtime(req('POST'),'/hmt/v1/reports/x',{title:'<b>',columns:['a'],rows:[]}),/title/);
+ await assert.rejects(p.runtime(req('POST'),'/hmt/v1/reports/x',{title:'X',columns:['a'],rows:[['a','b']]}),/rows/);
+ const rep=await p.admin(req('GET'),'/plugins/demo/reports');assert.equal(rep.length,1);assert.deepEqual(rep[0].rows[1],['20:00:00','']);
+ assert.equal(p.list().filter(x=>x.id==='demo')[0].reports[0].title,'Letzte Anfragen');
  // UI description and webhook: settings changes are pushed to the plugin's local endpoint with its token.
  const pushed=[];const hook=require('http').createServer((rq,rs)=>{let b='';rq.on('data',c=>b+=c);rq.on('end',()=>{pushed.push({auth:rq.headers.authorization,body:JSON.parse(b)});rs.end('{}');});});
  await new Promise(r=>hook.listen(0,'127.0.0.1',r));const port=hook.address().port;

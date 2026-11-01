@@ -100,8 +100,20 @@ function plugin(v,p){
    v.appendChild(box);});
   v.appendChild(el("div",{cls:"row"},[el("button",{text:"Einstellungen speichern",onclick:function(){var body={};try{Object.keys(form).forEach(function(k){body[k]=form[k]();});}catch(e){say(e.message,true);return;}
    api("POST","/plugins/"+p.id+"/settings",body).then(function(){say("Gespeichert – das Plugin übernimmt die Werte");}).catch(function(e){say("Fehler: "+e.message,true);});}})].concat(p.actions.map(function(a){return el("button",{cls:"secondary",text:a,onclick:function(){api("POST","/plugins/"+p.id+"/actions/"+a,{}).then(function(){say("Aktion "+a+" ausgelöst");});}});}))));
+  reports(v,p);
   if(!p.ui||p.ui.live!==false){var term=el("div",{cls:"term"});v.appendChild(el("section",{},[el("h2",{text:"Live: Protokoll & Ereignisse"}),term]));live(p.id,term);}
  }).catch(function(e){say("Fehler: "+e.message,true);});
+}
+// Reports of the plugin (small tables, e.g. timings of the last requests), refreshed every 5 s while the tab is open.
+function reports(v,p){
+ var holder=el("div");v.appendChild(holder);
+ function render(list){holder.textContent="";list.forEach(function(r){var table=el("table");
+  table.appendChild(el("tr",{},r.columns.map(function(c){return el("th",{text:c});})));
+  r.rows.forEach(function(row){table.appendChild(el("tr",{},row.map(function(c){return el("td",{text:String(c)});})));});
+  if(!r.rows.length)table.appendChild(el("tr",{},[el("td",{text:"noch keine Einträge"})]));
+  holder.appendChild(el("section",{},[el("h2",{text:r.title}),r.hint?el("p",{cls:"hint",text:r.hint+" · Stand "+r.time.slice(11,19)}):null,el("div",{style:"overflow-x:auto"},[table])]));});}
+ function refresh(){api("GET","/plugins/"+p.id+"/reports").then(render).catch(function(){});}
+ render(p.reports||[]);clearInterval(show.timer);show.timer=setInterval(function(){if(document.visibilityState==="visible"&&state.tab===p.id)refresh();},5000);
 }
 function field(box,name,f,value,p){
  box.appendChild(el("label",{text:f.label||name}));
