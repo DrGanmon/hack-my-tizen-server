@@ -95,6 +95,8 @@ module.exports=function(opts){
  // Core processes belong to the server (overlay): always on, own directory, same supervision and token scheme.
  // Optional hook before a process starts (e.g. the legacy controller hands its runner over to a plugin).
  var beforeStart=opts.beforeStart||null;
+ // Apps a plugin declares (TPK): installed with the package and launched on the plugin's request (server owns sdbd).
+ var installApp=opts.installApp||null,launchApp=opts.launchApp||null;
  var core=(opts.core||[]).filter(function(c){return c&&ID_RE.test(c.id)&&c.dir&&Array.isArray(c.run);});
  var pluginsDir=path.join(root,'plugins'),settingsDir=path.join(root,'settings'),secretsDir=path.join(root,'secrets'),runDir=path.join(root,'run'),stateFile=path.join(root,'state.json');
  [root,pluginsDir,settingsDir,runDir].forEach(function(d){try{fs.mkdirSync(d,{recursive:true,mode:0o777});fs.chmodSync(d,0o777);}catch(e){}});
@@ -143,7 +145,7 @@ module.exports=function(opts){
   var out;
   // Two short calls (command length limit): hand over the token, then start the process.
   try{await runSDK(inRoot('umask 077&&mkdir -p secrets/'+id+' data/'+id+'&&cp '+h+' secrets/'+id+'/.token-'+p.name+';rm -f '+h));
-   out=await runSDK('cd '+quote(path.join(root,rel))+'&&HMT_ROOT='+quote(root)+' HMT_PLUGIN='+id+' HMT_PROCESS='+p.name+' setsid '+program+(args?' '+args:'')+' </dev/null >../../run/'+id+'-'+p.name+'.log 2>&1 & echo HMT_PID=$!');}
+   out=await runSDK('cd '+quote(path.join(root,rel))+'&&HMT_ROOT='+quote(root)+' HMT_PLUGIN='+id+' HMT_PROCESS='+p.name+' setsid '+program+(args?' '+args:'')+' </dev/null >'+quote(path.relative(path.join(root,rel),path.join(runDir,id+'-'+p.name+'.log')))+' 2>&1 & echo HMT_PID=$!');}
   finally{try{fs.unlinkSync(handover);}catch(e){}}
   var m=/HMT_PID=([0-9]+)/.exec(String(out));if(!m)throw Error('process '+k+' did not start: '+String(out).slice(-300));
   Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});tokens[token]={id:id,name:p.name,key:k,core:!!coreEntry};
@@ -191,6 +193,7 @@ module.exports=function(opts){
    fs.writeFileSync(path.join(staging,'plugin.json'),JSON.stringify(pkg.plugin,null,1),{mode:0o644});
    if(fs.existsSync(target))removeTree(target);fs.renameSync(staging,target);
   }catch(e){try{removeTree(staging);}catch(x){}throw e;}
+  for(var a of (pkg.plugin.apps||[])){if(!installApp)fail('apps not supported');var out=await installApp(a.package,path.join(target,a.tpk));if(!/install completed|SUCCESS|ok/i.test(String(out)))fail('app '+a.package+' not installed: '+String(out).slice(-200));}
   var info=state.plugins[id]=Object.assign({enabled:false},state.plugins[id],{version:pkg.plugin.version,installed:new Date(now()).toISOString()});saveState();
   publish('core','plugin.installed',{id:id,version:pkg.plugin.version});
   return {id:id,version:pkg.plugin.version,enabled:info.enabled,files:pkg.files.length};
@@ -252,6 +255,11 @@ module.exports=function(opts){
    return {commands:pending().map(function(c){return {seq:c.seq,kind:c.kind,source:c.source,data:c.data};}),last:overlaySeq};}
   if(who.core){var f2=new Error('Forbidden');f2.status=403;throw f2;}
   if(req.method==='GET'&&url==='/hmt/v1/settings')return getSettings(who.id);
+  // Settings of a plugin this one depends on (e.g. voice reads the Home Assistant address of homeassistant).
+  var ds=/^\/hmt\/v1\/settings\/([a-z][a-z0-9-]{1,31})$/.exec(url);
+  if(req.method==='GET'&&ds){var own=manifest(who.id);if(!own||(own.depends||[]).indexOf(ds[1])<0){var f3=new Error('Forbidden');f3.status=403;throw f3;}return getSettings(ds[1]);}
+  // Launch an app the plugin declares (e.g. the wake word app after it stopped).
+  if(req.method==='POST'&&url==='/hmt/v1/apps/launch'){var man2=manifest(who.id),app=isObject(body)&&(man2.apps||[]).filter(function(a){return a.id===body.id;})[0];if(!app||!launchApp)fail('app not declared');await launchApp(app.id);publish(who.id,who.id+'.app-launched',{id:app.id});return {launched:app.id};}
   if(req.method==='POST'&&url==='/hmt/v1/events'){if(!isObject(body)||typeof body.type!=='string'||body.type.indexOf(who.id+'.')!==0||body.type.length>64)fail('event type must start with the plugin id');var d=JSON.stringify(body.data===undefined?null:body.data);if(d.length>8192)fail('event too large');return publish(who.id,body.type,JSON.parse(d),null);}
   var m=/^\/hmt\/v1\/events\?since=([0-9]{1,12})(?:&wait=([0-9]{1,2}))?$/.exec(url);
   if(req.method==='GET'&&m){var since=Number(m[1]),wait=Math.min(Number(m[2]||0),30)*1000,found=eventsFor(who.id,since);

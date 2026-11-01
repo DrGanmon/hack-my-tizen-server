@@ -8,6 +8,8 @@ module.exports=function(runSDK,launchApp){
  var sharedStopFile=stage+'/ht-voice.stop',configFile=stage+'/ht-voice-config.json',settingsFile=stage+'/ht-voice-settings.json',heartbeatFile=stage+'/ht-wake-heartbeat.txt',metaFile=stage+'/ht-assistant-meta.json';
  var APP='org.example.htwake.Probe',config={enabled:false},settings={duck:true,duck_ratio:0.3,follow_up:'auto',answer_volume:0.75,doorbell_enabled:false,doorbell_event:'',doorbell_camera:'',doorbell_seconds:60,doorbell_mjpeg:'',notifications:[]},busy=false,monitorStarted=false;
  var auto={attempts:0,consecutiveFailures:0,lastError:'',events:[],nextRetryMs:0};
+ // While the hack-my-tizen plugin "voice" is enabled, its supervisor owns the service and this controller stands by.
+ var managed=function(){return false;};
  // Declared before the settings are loaded below: validSettings needs it (a later "var" would still be undefined).
  var ICONS=['info','lock','unlock','fish','washer','dryer','dishwasher','oven','bell','alarm','warning','water','package','vacuum','door','trash'];
  try{var saved=JSON.parse(fs.readFileSync(configFile,'utf8'));if(typeof saved.enabled==='boolean')config.enabled=saved.enabled;}catch(e){}
@@ -68,6 +70,7 @@ module.exports=function(runSDK,launchApp){
  async function startDetector(){await launchApp(APP);for(var n=0;n<40;n++){if(detectorAlive())return;await wait(250);}throw Error('Wake word app did not report a heartbeat');}
  async function start(persist){
   if(persist!==false){config.enabled=true;fs.writeFileSync(configFile,JSON.stringify(config));}
+  if(managed())throw Error('Voice is managed by the voice plugin');
   if(busy)throw Error('Voice service start already in progress');busy=true;
   try{if(!status().running)await startService();if(!detectorAlive())await startDetector();auto.lastError='';return status();}
   catch(e){auto.lastError=e.message;throw e;}
@@ -100,7 +103,7 @@ module.exports=function(runSDK,launchApp){
   function schedule(ms){auto.nextRetryMs=ms;setTimeout(tick,ms);}
   async function tick(){
    auto.nextRetryMs=0;
-   if(!config.enabled||busy){schedule(10000);return;}
+   if(!config.enabled||busy||managed()){schedule(10000);return;}
    var s=status();if(s.running&&s.detector){auto.consecutiveFailures=0;schedule(10000);return;}
    auto.attempts++;event('start-attempt',(s.running?'detector':'service')+' attempt '+auto.attempts);
    try{await start(false);auto.consecutiveFailures=0;event('started','Voice service and detector running');schedule(10000);}
@@ -109,5 +112,9 @@ module.exports=function(runSDK,launchApp){
   // Start after the capture runner's own boot attempts.
   schedule(20000);
  }
- return {status:status,start:start,stop:stop,restart:restart,updateSettings:updateSettings,autoStart:autoStart,validSettings:validSettings,listPipelines:listPipelines};
+ // Hands the service over to the plugin: stop the legacy service (the wake word app stops too) and remove both stop
+ // files, which the plugin's processes could not delete.
+ async function handOver(){if(status().running){try{await stop(false);}catch(e){}}[stopFile,sharedStopFile].forEach(function(f){try{fs.unlinkSync(f);}catch(e){}});}
+ function setManaged(fn){managed=fn;}
+ return {handOver:handOver,setManaged:setManaged,status:status,start:start,stop:stop,restart:restart,updateSettings:updateSettings,autoStart:autoStart,validSettings:validSettings,listPipelines:listPipelines};
 };

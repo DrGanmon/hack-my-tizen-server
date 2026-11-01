@@ -7,20 +7,29 @@ var captureToken=fs.readFileSync(path.join(__dirname,'capture-token.txt'),'utf8'
 var capture=require('./capture-controller.js')(runSDK);
 var assistant=require('./assistant.js')(runSDK);
 // Launches only the wake word app through sdbd (same mechanism as open-ui).
+// Only our own apps (org.example.*), through the same sdbd queue as all SDK commands.
 async function launchApp(appId){
- if(appId!=='org.example.htwake.Probe')throw Error('App not allowed');
- var client=await sdb.connect({host:'127.0.0.1',timeout:8000});
- try{return await sdb.exec(client,'shell:0 was_execute '+appId,{timeout:10000});}finally{sdb.close(client);}
+ if(!/^org\.example\.[A-Za-z0-9]+\.[A-Za-z0-9]+$/.test(appId))throw Error('App not allowed');
+ return sdbQueued(async function(){var client=await sdb.connect({host:'127.0.0.1',timeout:8000});
+  try{return await sdb.exec(client,'shell:0 was_execute '+appId,{timeout:10000});}finally{sdb.close(client);}});
 }
+// TPK of a signed plugin package (installed by the plugin core): own package ids and plugin files only.
+async function installApp(pkg,file){
+ if(!/^org\.example\.[a-z0-9]+$/.test(pkg)||!/^\/home\/owner\/share\/tmp\/sdk_tools\/hmt\/plugins\/[a-z][a-z0-9-]{1,31}\/[A-Za-z0-9_\/.-]+\.tpk$/.test(file)||file.indexOf('..')>=0)throw Error('App package not allowed');
+ return sdbQueued(async function(){var client=await sdb.connect({host:'127.0.0.1',timeout:8000});
+  try{return await sdb.exec(client,'shell:0 vd_appinstall '+pkg+' '+file,{timeout:120000});}finally{sdb.close(client);}});
+}
+function sdbQueued(fn){var run=(runSDK.queue||Promise.resolve()).then(fn);runSDK.queue=run.catch(function(){});return run;}
 var voice=require('./voice-controller.js')(runSDK,launchApp);
 // hack-my-tizen plugin core (docs/ARCHITECTURE.md). Without the bundled public key no package can be installed.
 var pluginKey=null;try{pluginKey=crypto.createPublicKey(fs.readFileSync(path.join(__dirname,'plugin-signing.pub')));}catch(e){}
 // Overlay core (server-owned process): staged from the payload into the SDK area whenever its files changed.
 var overlayDir='/home/owner/share/tmp/sdk_tools/hmt/core/overlay';
 try{fs.mkdirSync(overlayDir,{recursive:true,mode:0o777});['OverlayCore.dll','OverlayCore.deps.json','OverlayCore.runtimeconfig.json'].forEach(function(n){var src=path.join(__dirname,'../payload',n),dst=path.join(overlayDir,n);var data=fs.readFileSync(src);var same=false;try{same=fs.readFileSync(dst).equals(data);}catch(e){}if(!same)fs.writeFileSync(dst,data,{mode:0o644});});}catch(e){}
-var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',publicKey:pluginKey,runSDK:runSDK,beforeStart:async function(id){if(id==='ambilight')await capture.handOver();},core:fs.existsSync(path.join(overlayDir,'OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60}]:[]});
+var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',publicKey:pluginKey,runSDK:runSDK,installApp:installApp,launchApp:launchApp,beforeStart:async function(id){if(id==='ambilight')await capture.handOver();if(id==='voice')await voice.handOver();},core:fs.existsSync(path.join(overlayDir,'OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60}]:[]});
 plugins.autoStart(5000);
 capture.setManaged(function(){return plugins.enabled('ambilight');});
+voice.setManaged(function(){return plugins.enabled('voice');});
 function readBody(req,limit,raw){return new Promise(function(resolve,reject){var parts=[],size=0;req.on('data',function(c){size+=c.length;if(size>limit){reject(Object.assign(new Error('Too large'),{status:413}));req.destroy();return;}parts.push(c);});req.on('end',function(){var b=Buffer.concat(parts);if(raw){resolve(b);return;}if(!b.length){resolve(null);return;}try{resolve(JSON.parse(b.toString('utf8')));}catch(e){reject(Object.assign(new Error('Invalid JSON'),{status:400}));}});req.on('error',reject);});}
 voice.autoStart();
 capture.autoStart();

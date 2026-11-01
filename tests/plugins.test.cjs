@@ -68,6 +68,17 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  // Disable and uninstall stop the process and remove files, settings and secrets.
  await p.admin({method:'POST'},'/plugins/demo/disable',{});assert.equal(p._procs['demo/main'].pid,null);
  await p.admin({method:'DELETE'},'/plugins/demo');assert(!fs.existsSync(path.join(dir,'plugins/demo'))&&!fs.existsSync(path.join(dir,'secrets/demo'))&&p.list().length===0);
+ // Dependencies and apps: a plugin reads its dependency's settings, installs and launches only its declared app.
+ const installs=[],launches=[];
+ const r=core({dir:path.join(dir,'third'),publicKey:keys.publicKey,runSDK,now:()=>clock,installApp:async(pkg,file)=>{installs.push([pkg,path.basename(file)]);return 'app_id[x] install completed';},launchApp:async id=>{launches.push(id);}});
+ const base={...demo,id:'base',processes:[],secrets:{}};const user={...demo,id:'user',depends:['base'],processes:[{name:'main',run:['bin/run.sh'],restart:'always'}],apps:[{tpk:'app/x.tpk',id:'org.example.x.Probe',package:'org.example.x',launch:'never'}]};
+ await r.install(pack(base,[]));await r.install(pack(user,[...files,{path:'app/x.tpk',data:Buffer.from('tpk')}]));assert.deepEqual(installs,[['org.example.x','x.tpk']]);
+ await r.enable('base',true);await r.setSettings('base',{fps:42});await r.enable('user',true);await r.tick();
+ const utoken=fs.readFileSync(path.join(dir,'third/secrets/user/.token-main'),'utf8'),ureq=m=>({method:m,headers:{authorization:'Bearer '+utoken}});
+ assert.equal((await r.runtime(ureq('GET'),'/hmt/v1/settings/base')).fps,42);await assert.rejects(r.runtime(ureq('GET'),'/hmt/v1/settings/demo'),/Forbidden/);
+ assert.deepEqual(await r.runtime(ureq('POST'),'/hmt/v1/apps/launch',{id:'org.example.x.Probe'}),{launched:'org.example.x.Probe'});await assert.rejects(r.runtime(ureq('POST'),'/hmt/v1/apps/launch',{id:'com.samsung.tv.cobalt-yt'}),/not declared/);
+ assert.deepEqual(launches,['org.example.x.Probe']);await assert.rejects(r.uninstall('base'),/needed by user/);
+ await r.enable('user',false);
  // Overlay core: a server-owned process registers as core, receives validated commands queued by plugins.
  const coreDir=path.join(dir,'core-overlay');fs.mkdirSync(coreDir,{recursive:true});fs.writeFileSync(path.join(coreDir,'core.sh'),'#!/bin/sh\nsleep 30\n',{mode:0o755});
  const q=core({dir:path.join(dir,'second'),publicKey:keys.publicKey,runSDK,now:()=>clock,core:[{id:'overlay',dir:coreDir,run:['core.sh'],heartbeat:60}]});
@@ -85,5 +96,5 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  assert.equal(q.list().length,0);assert.equal((await q.admin({method:'GET'},'/plugins')).core[0].id,'overlay');
  await runSDK('kill '+q._procs['overlay/overlay'].pid+' 2>/dev/null; true');
  fs.rmSync(dir,{recursive:true,force:true});
- console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall, overlay core with validated command queue.');
+ console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall, overlay core with validated command queue, dependency settings, declared apps.');
 })().catch(e=>{console.error(e);fs.rmSync(dir,{recursive:true,force:true});process.exitCode=1;});
