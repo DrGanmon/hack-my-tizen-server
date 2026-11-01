@@ -18,8 +18,9 @@ var pluginKey=null;try{pluginKey=crypto.createPublicKey(fs.readFileSync(path.joi
 // Overlay core (server-owned process): staged from the payload into the SDK area whenever its files changed.
 var overlayDir='/home/owner/share/tmp/sdk_tools/hmt/core/overlay';
 try{fs.mkdirSync(overlayDir,{recursive:true,mode:0o777});['OverlayCore.dll','OverlayCore.deps.json','OverlayCore.runtimeconfig.json'].forEach(function(n){var src=path.join(__dirname,'../payload',n),dst=path.join(overlayDir,n);var data=fs.readFileSync(src);var same=false;try{same=fs.readFileSync(dst).equals(data);}catch(e){}if(!same)fs.writeFileSync(dst,data,{mode:0o644});});}catch(e){}
-var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',publicKey:pluginKey,runSDK:runSDK,core:fs.existsSync(path.join(overlayDir,'OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60}]:[]});
+var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',publicKey:pluginKey,runSDK:runSDK,beforeStart:async function(id){if(id==='ambilight')await capture.handOver();},core:fs.existsSync(path.join(overlayDir,'OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60}]:[]});
 plugins.autoStart(5000);
+capture.setManaged(function(){return plugins.enabled('ambilight');});
 function readBody(req,limit,raw){return new Promise(function(resolve,reject){var parts=[],size=0;req.on('data',function(c){size+=c.length;if(size>limit){reject(Object.assign(new Error('Too large'),{status:413}));req.destroy();return;}parts.push(c);});req.on('end',function(){var b=Buffer.concat(parts);if(raw){resolve(b);return;}if(!b.length){resolve(null);return;}try{resolve(JSON.parse(b.toString('utf8')));}catch(e){reject(Object.assign(new Error('Invalid JSON'),{status:400}));}});req.on('error',reject);});}
 voice.autoStart();
 capture.autoStart();

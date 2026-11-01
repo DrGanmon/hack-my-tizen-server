@@ -93,6 +93,8 @@ function quote(s){return "'"+String(s).replace(/'/g,"'\\''")+"'";}
 module.exports=function(opts){
  var root=opts.dir,publicKey=opts.publicKey,runSDK=opts.runSDK,now=opts.now||Date.now,server=opts.server||'http://127.0.0.1:8097';
  // Core processes belong to the server (overlay): always on, own directory, same supervision and token scheme.
+ // Optional hook before a process starts (e.g. the legacy controller hands its runner over to a plugin).
+ var beforeStart=opts.beforeStart||null;
  var core=(opts.core||[]).filter(function(c){return c&&ID_RE.test(c.id)&&c.dir&&Array.isArray(c.run);});
  var pluginsDir=path.join(root,'plugins'),settingsDir=path.join(root,'settings'),secretsDir=path.join(root,'secrets'),runDir=path.join(root,'run'),stateFile=path.join(root,'state.json');
  [root,pluginsDir,settingsDir,runDir].forEach(function(d){try{fs.mkdirSync(d,{recursive:true,mode:0o777});fs.chmodSync(d,0o777);}catch(e){}});
@@ -132,6 +134,7 @@ module.exports=function(opts){
  // ---- Processes ----
  async function startProcess(id,p){
   var k=key(id,p.name),token=crypto.randomBytes(24).toString('hex'),coreEntry=core.filter(function(c){return c.id===id;})[0],dir=coreEntry?coreEntry.dir:path.join(pluginsDir,id);
+  if(beforeStart)await beforeStart(id,p.name);
   var handover=path.join(runDir,'token-'+crypto.randomBytes(8).toString('hex')),h='run/'+path.basename(handover);
   fs.writeFileSync(handover,token,{mode:0o644});
   // Environment: HMT_ROOT, HMT_PLUGIN, HMT_PROCESS; the working directory is the plugin directory. The token is at
@@ -277,7 +280,8 @@ module.exports=function(opts){
  }
  var timer=null;
  function autoStart(intervalMs){if(timer)return;timer=setInterval(function(){tick().catch(function(){});},intervalMs||5000);setTimeout(function(){tick().catch(function(){});},1000);}
- return {overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
+ function enabled(id){return !!(state.plugins[id]&&state.plugins[id].enabled&&manifest(id));}
+ return {enabled:enabled,overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
   _tokens:tokens,_procs:procs};
 };
 module.exports.parsePackage=parsePackage;

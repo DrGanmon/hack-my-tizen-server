@@ -4,6 +4,9 @@ module.exports=function(runSDK){
  var stage='/home/owner/share/tmp/sdk_tools',statusFile='/tmp/hypertizen-capture-status.json',stopFile='/tmp/hypertizen-capture.stop',configFile=stage+'/ht-capture-config.json';
  var config={enabled:false,hdrEnabled:false,hdrAutomatic:false,hdrProfile:"pq",url:'ws://192.168.1.20:8090'},busy=false,transition=false,lastError='',monitorStarted=false;
  var auto={attempts:0,consecutiveFailures:0,nextRetryMs:0,lastError:'',lastSuccessUptime:null,events:[]};
+ // While the hack-my-tizen plugin "ambilight" is enabled, the plugin supervisor owns the runner and this legacy
+ // controller only reports its status.
+ var managed=function(){return false;};
  try{var saved=JSON.parse(fs.readFileSync(configFile,'utf8'));if(typeof saved.enabled==='boolean')config.enabled=saved.enabled;if(typeof saved.hdrEnabled==='boolean')config.hdrEnabled=saved.hdrEnabled;if(typeof saved.hdrAutomatic==='boolean')config.hdrAutomatic=saved.hdrAutomatic;if(saved.hdrProfile==='pq'||saved.hdrProfile==='hlg')config.hdrProfile=saved.hdrProfile;if(validUrl(saved.url))config.url=saved.url;}catch(e){}
  function validUrl(value){
   if(typeof value!=='string'||!/^ws:\/\/[0-9.]+:[0-9]+\/?$/.test(value))return false;
@@ -39,6 +42,7 @@ module.exports=function(runSDK){
  async function start(persist){
   // Persist the user's intent before trying SDB. A transient boot error must not disable autostart.
   if(persist!==false){config.enabled=true;save();}
+  if(managed())throw Error('Capture is managed by the ambilight plugin');
   if(busy)throw Error('Capture startup already in progress');busy=true;
   try{
    if(status().running){lastError='';return status();}
@@ -92,7 +96,7 @@ module.exports=function(runSDK){
   function schedule(ms){auto.nextRetryMs=ms;setTimeout(tick,ms);}
   async function tick(){
    auto.nextRetryMs=0;
-   if(!config.enabled||busy||transition){schedule(5000);return;}
+   if(!config.enabled||busy||transition||managed()){schedule(5000);return;}
    var current=status();
    if(current.running){
     try{await followHdrStatus(current);lastError='';auto.lastError='';auto.consecutiveFailures=0;}
@@ -109,5 +113,10 @@ module.exports=function(runSDK){
   }
   schedule(4000);
  }
- return {status:status,start:start,stop:stop,server:server,hdr:hdr,hdrAutomatic:hdrAutomatic,autoStart:autoStart};
+ // Hands the runner over to the plugin: stop the legacy runner (keeping the user's settings) and remove the stop file,
+ // which the plugin's runner (SDK user) could not delete in /tmp.
+ async function handOver(){if(status().running)await stop(false);try{fs.unlinkSync(stopFile);}catch(e){}}
+ function setManaged(fn){managed=fn;}
+ function legacyConfig(){return {url:config.url,hdrEnabled:config.hdrEnabled,hdrProfile:config.hdrProfile,hdrAutomatic:config.hdrAutomatic};}
+ return {status:status,start:start,stop:stop,server:server,hdr:hdr,hdrAutomatic:hdrAutomatic,autoStart:autoStart,handOver:handOver,setManaged:setManaged,legacyConfig:legacyConfig};
 };
