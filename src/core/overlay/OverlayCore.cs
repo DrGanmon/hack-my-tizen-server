@@ -48,7 +48,8 @@ static class OverlayCore {
     }catch(Exception e){
      // Unauthorized means the server restarted this process's token; exit so the supervisor starts a fresh one.
      if(e.Message.StartsWith("server 401")){Console.WriteLine("OVERLAY_TOKEN_REVOKED");return 0;}
-     failures++;Console.WriteLine("OVERLAY_POLL_ERROR "+e.Message);Thread.Sleep(Math.Min(30000,1000*failures));
+     // The server is gone for good (e.g. replaced while this process kept running): end; a live server starts a new one.
+     failures++;Console.WriteLine("OVERLAY_POLL_ERROR "+e.Message);if(failures>=10){Console.WriteLine("OVERLAY_SERVER_LOST");return 0;}Thread.Sleep(Math.Min(30000,1000*failures));
     }
    }
   });

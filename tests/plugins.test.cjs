@@ -77,6 +77,14 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  // Heartbeat timeout: the silent process is restarted (after backoff) with a new token.
  const firstPid=proc.pid;clock+=31000;await p.tick();assert.equal(p._procs['demo/main'].failures,1);clock+=6000;await p.tick();
  assert(p._procs['demo/main'].pid&&p._procs['demo/main'].pid!==firstPid,'restarted');await assert.rejects(p.runtime(req('GET'),'/hmt/v1/settings'),/Unauthorized/,'old token revoked');
+ // A new server instance ends the processes the previous one recorded (tokens gone, files may be replaced).
+ const leftover=p._procs['demo/main'].pid;const again=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
+ // On the TV setsid stays as the waiting parent of the program (the recorded PID); on this computer it may exit at
+ // once. Where the parent is alive, cleanup must end it together with the program.
+ const parentAlive=fs.existsSync('/proc/'+leftover);await again.cleanupPrevious();await new Promise(r=>setTimeout(r,1500));
+ if(parentAlive)assert(!fs.existsSync('/proc/'+leftover)||/ Z /.test(fs.readFileSync('/proc/'+leftover+'/stat','utf8')),'previous process ended');
+ assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'state.json'),'utf8')).pids,{},'recorded PIDs cleared');
+ await runSDK("pkill -f '[b]in/run.sh --fast'; true");
  // Disable and uninstall stop the process and remove files, settings and secrets.
  await p.admin({method:'POST'},'/plugins/demo/disable',{});assert.equal(p._procs['demo/main'].pid,null);
  await p.admin({method:'DELETE'},'/plugins/demo');assert(!fs.existsSync(path.join(dir,'plugins/demo'))&&!fs.existsSync(path.join(dir,'secrets/demo'))&&p.list().length===0);
@@ -122,5 +130,5 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  assert.equal(q.list().length,0);assert.equal((await q.admin({method:'GET'},'/plugins')).core[0].id,'overlay');
  await runSDK('kill '+q._procs['overlay/overlay'].pid+' 2>/dev/null; true');
  fs.rmSync(dir,{recursive:true,force:true});
- console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall, overlay core with validated command queue, dependency settings, declared apps, secret broker with grants, rotation and audit, UI registration, webhook push, live view.');
+ console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall, overlay core with validated command queue, dependency settings, declared apps, secret broker with grants, rotation and audit, UI registration, webhook push, live view, cleanup after server restart.');
 })().catch(e=>{console.error(e);fs.rmSync(dir,{recursive:true,force:true});process.exitCode=1;});

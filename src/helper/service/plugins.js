@@ -182,14 +182,16 @@ module.exports=function(opts){
   finally{try{fs.unlinkSync(handover);}catch(e){}}
   var m=/HMT_PID=([0-9]+)/.exec(String(out));if(!m)throw Error('process '+k+' did not start: '+String(out).slice(-300));
   Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});tokens[token]={id:id,name:p.name,key:k,core:!!coreEntry};
-  var r=procs[k]=procs[k]||{failures:0};r.pid=Number(m[1]);r.started=now();r.registered=null;r.heartbeat=null;r.status=null;r.next=0;r.token=token;r.webhook=null;r.webhookStatus=null;
+  var r=procs[k]=procs[k]||{failures:0};state.pids=state.pids||{};state.pids[k]=Number(m[1]);saveState();r.pid=Number(m[1]);r.started=now();r.registered=null;r.heartbeat=null;r.status=null;r.next=0;r.token=token;r.webhook=null;r.webhookStatus=null;
   return r;
  }
+ // The recorded PID can be setsid's waiting parent (TV) with the program as its child: end children and parent.
+ function killTree(pids){var list=pids.join(' ');return 'for p in '+list+'; do pkill -TERM -P $p; kill $p; done 2>/dev/null; sleep 1; for p in '+list+'; do pkill -KILL -P $p; kill -9 $p; done 2>/dev/null; true';}
  function alive(pid){try{fs.accessSync('/proc/'+pid);return true;}catch(e){return false;}}
  async function stopProcess(id,name){
   var k=key(id,name),r=procs[k];if(!r||!r.pid)return;
-  try{await runSDK('kill '+Number(r.pid)+' 2>/dev/null; sleep 1; kill -9 '+Number(r.pid)+' 2>/dev/null; true');}catch(e){}
-  r.pid=null;Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});
+  try{await runSDK(killTree([Number(r.pid)]));}catch(e){}
+  r.pid=null;if(state.pids&&state.pids[k]){delete state.pids[k];saveState();}Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});
  }
  async function stopPlugin(id){var m=manifest(id);if(!m)return;for(var p of (m.processes||[]))await stopProcess(id,p.name);}
  // One supervision pass: start enabled plugins' processes, restart dead or silent ones with backoff.
@@ -345,9 +347,17 @@ module.exports=function(opts){
   return function(){clearInterval(t);var i=live.indexOf(l);if(i>=0)live.splice(i,1);};
  }
  var timer=null;
+ // Processes of a previous server instance (server update or restart): their tokens are gone, and the overlay core's
+ // files may be replaced, so they are ended before anything is started again. Only PIDs this server recorded.
+ async function cleanupPrevious(){
+  var old=state.pids||{},pids=Object.keys(old).map(function(k){return old[k];}).filter(function(pid){return Number.isInteger(pid)&&pid>1&&alive(pid);});
+  state.pids={};saveState();if(!pids.length)return [];
+  try{await runSDK(killTree(pids));}catch(e){}
+  publish('core','core.cleanup',{pids:pids});return pids;
+ }
  function autoStart(intervalMs){if(timer)return;timer=setInterval(function(){tick().catch(function(){});},intervalMs||5000);setTimeout(function(){tick().catch(function(){});},1000);}
  function enabled(id){return !!(state.plugins[id]&&state.plugins[id].enabled&&manifest(id));}
- return {subscribe:subscribe,enabled:enabled,overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
+ return {cleanupPrevious:cleanupPrevious,subscribe:subscribe,enabled:enabled,overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
   _tokens:tokens,_procs:procs};
 };
 module.exports.parsePackage=parsePackage;
