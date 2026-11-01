@@ -49,6 +49,14 @@ http.createServer(async function(req,res){
    reply(res,405,{error:'Method not allowed'});return;
   }catch(e){reply(res,400,{error:String(e.message||e)});return;}
  }
+ // go2rtc credentials for the doorbell live picture (stored like the token, never returned).
+ if(req.url==='/assistant/camera-auth'){
+  var cameraAuth=req.headers.authorization||'';
+  if(cameraAuth!=='Bearer '+captureToken&&cameraAuth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
+  if(req.method!=='POST'){reply(res,405,{error:'Method not allowed'});return;}
+  try{var cbody='';for await(var cpart of req){cbody+=cpart;if(cbody.length>1024){reply(res,413,{error:'Too large'});return;}}reply(res,200,await assistant.storeCamera(JSON.parse(cbody)));return;}
+  catch(e){reply(res,400,{error:String(e.message||e)});return;}
+ }
  // Voice service: status, on/off and duck settings (same TV key as the setup page).
  if(req.url==='/assistant/service'||req.url==='/assistant/settings'||req.url==='/assistant/pipelines'){
   var voiceAuth=req.headers.authorization||'';

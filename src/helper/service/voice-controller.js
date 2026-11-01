@@ -6,7 +6,7 @@ var fs=require('fs'),path=require('path');
 module.exports=function(runSDK,launchApp){
  var stage='/home/owner/share/tmp/sdk_tools',statusFile='/tmp/hypertizen-voice-status.json',stopFile='/tmp/hypertizen-voice.stop';
  var sharedStopFile=stage+'/ht-voice.stop',configFile=stage+'/ht-voice-config.json',settingsFile=stage+'/ht-voice-settings.json',heartbeatFile=stage+'/ht-wake-heartbeat.txt',metaFile=stage+'/ht-assistant-meta.json';
- var APP='org.example.htwake.Probe',config={enabled:false},settings={duck:true,duck_ratio:0.3,follow_up:'auto',answer_volume:0.75,doorbell_enabled:false,doorbell_event:'',doorbell_camera:'',doorbell_seconds:60},busy=false,monitorStarted=false;
+ var APP='org.example.htwake.Probe',config={enabled:false},settings={duck:true,duck_ratio:0.3,follow_up:'auto',answer_volume:0.75,doorbell_enabled:false,doorbell_event:'',doorbell_camera:'',doorbell_seconds:60,doorbell_mjpeg:''},busy=false,monitorStarted=false;
  var auto={attempts:0,consecutiveFailures:0,lastError:'',events:[],nextRetryMs:0};
  try{var saved=JSON.parse(fs.readFileSync(configFile,'utf8'));if(typeof saved.enabled==='boolean')config.enabled=saved.enabled;}catch(e){}
  try{settings=validSettings(JSON.parse(fs.readFileSync(settingsFile,'utf8')));}catch(e){}
@@ -23,7 +23,8 @@ module.exports=function(runSDK,launchApp){
   if(cam&&!/^camera\.[a-z0-9_]{1,100}$/.test(cam))throw Error('Camera entity must be camera.*');
   if(bell&&(!ev||!cam))throw Error('Doorbell needs a doorbell and a camera entity');
   if(!(Number.isInteger(seconds)&&seconds>=15&&seconds<=300))throw Error('Doorbell display must be 15 to 300 seconds');
-  return {duck:s.duck,duck_ratio:Math.round(ratio*100)/100,follow_up:follow,answer_volume:Math.round(volume*100)/100,doorbell_enabled:bell,doorbell_event:ev,doorbell_camera:cam,doorbell_seconds:seconds};
+  var mjpeg=String(s.doorbell_mjpeg||'');if(mjpeg&&!/^http:\/\/[A-Za-z0-9.-]{1,253}:[0-9]{1,5}\/api\/stream\.mjpeg\?src=[A-Za-z0-9_]{1,64}$/.test(mjpeg))throw Error('go2rtc address must look like http://host:1984/api/stream.mjpeg?src=name');
+  return {duck:s.duck,duck_ratio:Math.round(ratio*100)/100,follow_up:follow,answer_volume:Math.round(volume*100)/100,doorbell_enabled:bell,doorbell_event:ev,doorbell_camera:cam,doorbell_seconds:seconds,doorbell_mjpeg:mjpeg};
  }
  function alive(pid){try{return /EchoProbe\.dll/.test(fs.readFileSync('/proc/'+pid+'/cmdline','utf8'));}catch(e){return false;}}
  function detectorAlive(){try{return Date.now()-fs.statSync(heartbeatFile).mtimeMs<20000;}catch(e){return false;}}

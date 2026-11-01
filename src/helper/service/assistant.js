@@ -5,6 +5,8 @@
 var fs=require('fs'),path=require('path');
 var DIR='/home/owner/share/tmp/sdk_tools/';
 var SECRET='ht-assistant.json',INCOMING='ht-assistant-incoming.json',META='ht-assistant-meta.json';
+// go2rtc (doorbell live picture): basic-auth user and password, handed over the same way as the token.
+var CAMERA_SECRET='ht-go2rtc.json',CAMERA_INCOMING='ht-go2rtc-incoming.json',CAMERA_USER_RE=/^[A-Za-z0-9._-]{1,64}$/;
 var URL_RE=/^https?:\/\/[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$/,TOKEN_RE=/^[A-Za-z0-9._-]{20,512}$/,PIPELINE_RE=/^[A-Za-z0-9]{1,64}$/;
 function validate(body,tokenOptional){
  if(!body||typeof body!=='object')throw new Error('invalid body');
@@ -39,12 +41,22 @@ module.exports=function(runSDK,dir){
   fs.writeFileSync(path.join(dir,META),JSON.stringify(meta),{mode:0o644});
   return meta;
  }
+ async function storeCamera(body){
+  var user=String(body&&body.user||''),password=String(body&&body.password||'');
+  if(!CAMERA_USER_RE.test(user)||password.length<8||password.length>256||/[\u0000-\u001f]/.test(password))throw new Error('invalid go2rtc credentials');
+  var incoming=path.join(dir,CAMERA_INCOMING),out;
+  fs.writeFileSync(incoming,JSON.stringify({user:user,password:password}),{mode:0o644});
+  try{out=await runSDK("umask 077; cp '"+incoming+"' '"+path.join(dir,CAMERA_SECRET)+".tmp' && mv -f '"+path.join(dir,CAMERA_SECRET)+".tmp' '"+path.join(dir,CAMERA_SECRET)+"' && echo HT_CAMERA_STORED; rm -f '"+incoming+"'");}
+  finally{try{fs.unlinkSync(incoming);}catch(e){}}
+  if(String(out).indexOf('HT_CAMERA_STORED')<0)throw new Error('go2rtc credentials not stored');
+  return {stored:true,user:user};
+ }
  async function clear(){
   await runSDK("rm -f '"+path.join(dir,SECRET)+"'; echo HT_ASSISTANT_CLEARED");
   try{fs.unlinkSync(path.join(dir,META));}catch(e){}
   return {configured:false};
  }
- return {validate:validate,status:status,store:store,clear:clear,page:page};
+ return {validate:validate,status:status,store:store,clear:clear,storeCamera:storeCamera,page:page};
 };
 module.exports.validate=validate;
 function page(){
@@ -101,7 +113,10 @@ function page(){
  +'<label for="bellEvent">Klingel-Entität</label><input id="bellEvent" placeholder="event.haustur_entry_turklingel" autocomplete="off">'
  +'<label for="bellCamera">Kamera-Entität</label><input id="bellCamera" placeholder="camera.haustur_entry_medium_resolution_channel" autocomplete="off">'
  +'<label for="bellSeconds">Anzeigedauer</label><select id="bellSeconds"><option value="30">30 s</option><option value="60" selected>60 s</option><option value="120">120 s</option><option value="300">5 min</option></select>'
- +'<button id="saveDuck" type="button">Einstellungen speichern</button><p class="hint">Der Sprachdienst startet nach dem Einschalten des Fernsehers automatisch und wird überwacht. Das Aktivierungswort wird auf dem TV erkannt; erst danach geht die Frage an Home Assistant. „Okay Nabu, stopp“ beendet eine laufende Antwort, das Zuhören oder das Kamerabild.</p></fieldset>'
+ +'<label for="bellMjpeg">Livebild über go2rtc (optional)</label><input id="bellMjpeg" placeholder="http://192.168.x.x:1984/api/stream.mjpeg?src=haustuer_tv" autocomplete="off">'
+ +'<button id="saveDuck" type="button">Einstellungen speichern</button>'
+ +'<label for="g2User">go2rtc-Benutzer</label><input id="g2User" value="tv" autocomplete="off"><label for="g2Pass">go2rtc-Passwort</label><input id="g2Pass" type="password" autocomplete="new-password">'
+ +'<button id="saveG2" type="button">go2rtc-Zugang speichern</button><p class="hint">Das Passwort wird nur auf dem TV gespeichert (lesbar nur für den Sprachdienst) und nie angezeigt. Ohne go2rtc zeigt der TV langsame Einzelbilder von Home Assistant.</p><p class="hint">Der Sprachdienst startet nach dem Einschalten des Fernsehers automatisch und wird überwacht. Das Aktivierungswort wird auf dem TV erkannt; erst danach geht die Frage an Home Assistant. „Okay Nabu, stopp“ beendet eine laufende Antwort, das Zuhören oder das Kamerabild.</p></fieldset>'
  +'<div id="msg" role="status" aria-live="polite"></div><script>'
  +'var $=function(i){return document.getElementById(i)},pipes=[];'
  +'function say(t){$("msg").textContent=t}'
@@ -123,10 +138,10 @@ function page(){
  +'function svc(){if(!$("tv").value)return;fetch("/assistant/service",{headers:tvHeaders()}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);'
  +'var rows=[[v.enabled?"ok":"off",v.enabled?"[ ON ]":"[OFF ]","sprachdienst    "+(v.enabled?"eingeschaltet":"ausgeschaltet")],[v.running?"ok":(v.enabled?"warn":"off"),v.running?"[ OK ]":"[ -- ]","dienst          "+(v.running?"läuft":"steht")],[v.detector?"ok":(v.enabled?"warn":"off"),v.detector?"[ OK ]":"[ -- ]","wake word       "+(v.detector?"aktiv":"inaktiv")],[v.aligned?"ok":"off",v.aligned?"[ OK ]":"[ .. ]","echo-einmessung "+(v.aligned?(v.lagMs>0?Math.round(v.lagMs)+" ms":"standard"):"ausstehend")],["info","[INFO]","treffer "+v.hits+" · anfragen "+v.requests+" · fehler "+v.failures+" · audio-neustarts "+(v.overruns||0)]];'
  +'if(v.lastError)rows.push(["err","[FAIL]",v.lastError]);lines($("svc"),rows);'
- +'if(v.settings){$("duck").checked=v.settings.duck;$("ratio").value=String(v.settings.duck_ratio);$("follow").value=v.settings.follow_up||"auto";$("volume").value=String(v.settings.answer_volume||0.75);$("bell").checked=!!v.settings.doorbell_enabled;$("bellEvent").value=v.settings.doorbell_event||"";$("bellCamera").value=v.settings.doorbell_camera||"";$("bellSeconds").value=String(v.settings.doorbell_seconds||60)}}).catch(function(e){$("svc").textContent="Stand nicht abrufbar: "+e.message})}'
+ +'if(v.settings){$("duck").checked=v.settings.duck;$("ratio").value=String(v.settings.duck_ratio);$("follow").value=v.settings.follow_up||"auto";$("volume").value=String(v.settings.answer_volume||0.75);$("bell").checked=!!v.settings.doorbell_enabled;$("bellEvent").value=v.settings.doorbell_event||"";$("bellCamera").value=v.settings.doorbell_camera||"";$("bellSeconds").value=String(v.settings.doorbell_seconds||60);$("bellMjpeg").value=v.settings.doorbell_mjpeg||""}}).catch(function(e){$("svc").textContent="Stand nicht abrufbar: "+e.message})}'
  +'function service(on){say(on?"Sprachdienst wird gestartet …":"Sprachdienst wird gestoppt …");fetch("/assistant/service",{method:"POST",headers:tvHeaders(),body:JSON.stringify({enabled:on})}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);say(on?"Sprachdienst läuft.":"Sprachdienst gestoppt.");svc()}).catch(function(e){say("Fehler: "+e.message);svc()})}'
  +'$("on").onclick=function(){service(true)};$("off").onclick=function(){service(false)};'
- +'$("saveDuck").onclick=function(){fetch("/assistant/settings",{method:"POST",headers:tvHeaders(),body:JSON.stringify({duck:$("duck").checked,duck_ratio:Number($("ratio").value),follow_up:$("follow").value,answer_volume:Number($("volume").value),doorbell_enabled:$("bell").checked,doorbell_event:$("bellEvent").value.trim(),doorbell_camera:$("bellCamera").value.trim(),doorbell_seconds:Number($("bellSeconds").value)})}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);say("Einstellungen gespeichert; gelten ab der nächsten Antwort.");svc()}).catch(function(e){say("Nicht gespeichert: "+e.message)})};'
+ +'$("saveG2").onclick=function(){fetch("/assistant/camera-auth",{method:"POST",headers:tvHeaders(),body:JSON.stringify({user:$("g2User").value.trim(),password:$("g2Pass").value})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||r.status);$("g2Pass").value="";say("go2rtc-Zugang gespeichert.")})}).catch(function(e){say("Fehler: "+e.message)})};$("saveDuck").onclick=function(){fetch("/assistant/settings",{method:"POST",headers:tvHeaders(),body:JSON.stringify({duck:$("duck").checked,duck_ratio:Number($("ratio").value),follow_up:$("follow").value,answer_volume:Number($("volume").value),doorbell_enabled:$("bell").checked,doorbell_event:$("bellEvent").value.trim(),doorbell_camera:$("bellCamera").value.trim(),doorbell_seconds:Number($("bellSeconds").value),doorbell_mjpeg:$("bellMjpeg").value.trim()})}).then(function(r){return r.json()}).then(function(v){if(v.error)throw new Error(v.error);say("Einstellungen gespeichert; gelten ab der nächsten Antwort.");svc()}).catch(function(e){say("Nicht gespeichert: "+e.message)})};'
  +'$("forget").onclick=function(){store("htTvKey","");$("tv").value="";say("TV-Schlüssel auf diesem Gerät gelöscht.")};'
  +'$("tv").value=load("htTvKey");$("tv").onchange=function(){refresh();svc()};refresh();svc();setInterval(svc,5000);'
  +'</script></body></html>';
