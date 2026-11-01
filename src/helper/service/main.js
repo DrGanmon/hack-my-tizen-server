@@ -23,7 +23,11 @@ plugins.autoStart(5000);
 function readBody(req,limit,raw){return new Promise(function(resolve,reject){var parts=[],size=0;req.on('data',function(c){size+=c.length;if(size>limit){reject(Object.assign(new Error('Too large'),{status:413}));req.destroy();return;}parts.push(c);});req.on('end',function(){var b=Buffer.concat(parts);if(raw){resolve(b);return;}if(!b.length){resolve(null);return;}try{resolve(JSON.parse(b.toString('utf8')));}catch(e){reject(Object.assign(new Error('Invalid JSON'),{status:400}));}});req.on('error',reject);});}
 voice.autoStart();
 capture.autoStart();
-function runSDK(script){
+// sdbd accepts only one connection at a time: all SDK commands of capture, voice and the plugin supervisor run one
+// after another instead of failing with "closed before handshake".
+var sdkQueue=Promise.resolve();
+function runSDK(script){var run=sdkQueue.then(function(){return runSDKNow(script);});sdkQueue=run.catch(function(){});return run;}
+function runSDKNow(script){
  var id=crypto.randomBytes(8).toString('hex');
  var report='/home/owner/share/tmp/sdk_tools/ht-sdk-'+id+'.log';
  fs.writeFileSync(report,'',{mode:0o666});fs.chmodSync(report,0o666);
