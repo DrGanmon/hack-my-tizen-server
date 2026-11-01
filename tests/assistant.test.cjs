@@ -17,7 +17,6 @@ assert.equal(a.validate({...good,pipeline_name:'<script>x</script>'}).pipeline_n
  assert.equal(fs.statSync(secret).mode&0o777,0o600);
  assert(!fs.existsSync(path.join(dir,'ht-assistant-incoming.json')));
  assert.equal(meta.token_hint,'…-XYZ');assert(JSON.stringify(a.status()).indexOf(token)<0);
- assert(a.page().indexOf(token)<0&&a.page().indexOf('assist_pipeline/pipeline/list')>0);
  // Empty token keeps the stored one and only changes the non-secret metadata.
  const kept=await a.store({ha_url:'http://homeassistant.local:8123',token:'',pipeline_id:'01jc112abpap2mve67m0n8fkxt',pipeline_name:'Zuhause'});
  assert.equal(JSON.parse(fs.readFileSync(secret,'utf8')).token,token);assert.equal(kept.pipeline_name,'Zuhause');assert.equal(kept.token_hint,'…-XYZ');
@@ -32,7 +31,7 @@ assert.equal(a.validate({...good,pipeline_name:'<script>x</script>'}).pipeline_n
  assert.equal(fs.statSync(camSecret).mode&0o777,0o600);assert(!fs.existsSync(path.join(dir,'ht-go2rtc-incoming.json')));
  for(const bad of [{user:'tv',password:'short'},{user:"tv'x",password:camPass},{user:'tv',password:'line\nbreak-123'}])await assert.rejects(a.storeCamera(bad));
  fs.rmSync(dir,{recursive:true});
- console.log('PASS assistant config: validation, token only in 0600 file, never in commands, kept when left empty, go2rtc password likewise, metadata and page without secrets.');
+ console.log('PASS assistant config: validation, token only in 0600 file, never in commands, kept when left empty, go2rtc password likewise, metadata without secrets.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 // Voice service settings: duck level bounds and types.
 {

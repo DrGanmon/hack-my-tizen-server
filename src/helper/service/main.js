@@ -75,10 +75,9 @@ http.createServer(async function(req,res){
   catch(e){reply(res,e.status||500,{error:String(e.message||e)});}
   return;
  }
- // Voice assistant setup page (static, no secrets) and its configuration API (capture or control token).
- if(req.method==='GET'&&req.url==='/assistant'){
-  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'});res.end(assistant.page());return;
- }
+ // The former voice setup page moved into the hack-my-tizen page (plugin tabs); old bookmarks are redirected.
+ if(req.method==='GET'&&(req.url==='/assistant'||req.url==='/assistant/')){res.writeHead(302,{'Location':'/hmt','Cache-Control':'no-store'});res.end();return;}
+ // Former voice configuration API (capture or control token), still used while the legacy controllers exist.
  if(req.url==='/assistant/config'){
   var assistantAuth=req.headers.authorization||'';
   if(assistantAuth!=='Bearer '+captureToken&&assistantAuth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
