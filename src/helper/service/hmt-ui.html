@@ -46,14 +46,28 @@ $("tvkey").value=key();$("savekey").onclick=function(){try{localStorage.setItem(
 function notice(text){$("tabs").textContent="";var v=$("view");v.textContent="";v.appendChild(el("section",{},[el("h2",{text:"Hinweis"}),el("p",{text:text})]));}
 function load(){if(!key()){notice("Bitte oben den TV-Schlüssel eingeben (Capture-Token des Starthelfers) und auf „verbinden“ klicken. Er wird nur in diesem Browser gespeichert.");return;}api("GET","/plugins").then(function(r){state.plugins=r.plugins;state.core=r.core;tabs();show();}).catch(function(e){notice(e.message==="Unauthorized"?"Der TV-Schlüssel stimmt nicht. Bitte prüfen und erneut verbinden.":"Der TV antwortet nicht wie erwartet: "+e.message);});}
 function health(p){if(!p.enabled)return "off";var ok=p.processes.every(function(x){return x.running&&x.registered;});return ok?"ok":"bad";}
-function tabs(){var t=$("tabs");t.textContent="";[{id:"core",name:"Kern"}].concat(state.plugins).forEach(function(p){var dot=el("span",{cls:"dot "+(p.id==="core"?(state.core.every(function(c){return c.running;})?"ok":"bad"):health(p))});
+function tabs(){var t=$("tabs");t.textContent="";[{id:"core",name:"Kern"},{id:"tasks",name:"Tasks"}].concat(state.plugins).forEach(function(p){var dot=el("span",{cls:"dot "+(p.id==="core"?(state.core.every(function(c){return c.running;})?"ok":"bad"):p.id==="tasks"?"ok":health(p))});
  t.appendChild(el("div",{cls:"tab"+(state.tab===p.id?" on":""),onclick:function(){state.tab=p.id;tabs();show();}},[dot,document.createTextNode(p.name)]));});}
 function live(id,box){if(ws){try{ws.close()}catch(e){}ws=null;}if(!key())return;
  ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/plugins/"+id+"/live",["hmt."+key()]);
  ws.onmessage=function(m){var d=JSON.parse(m.data),line;if(d.kind==="log")line=el("div",{text:d.line});else if(d.kind==="event")line=el("div",{cls:"ev",text:"• "+d.event.time.slice(11,19)+" "+d.event.source+" "+d.event.type+(d.event.data?" "+JSON.stringify(d.event.data).slice(0,200):"")});else return;
   box.appendChild(line);while(box.childNodes.length>300)box.removeChild(box.firstChild);box.scrollTop=box.scrollHeight;};
  ws.onclose=function(){box.appendChild(el("div",{cls:"er",text:"— Live-Verbindung beendet —"}));};}
-function show(){var v=$("view");v.textContent="";if(state.tab==="core")return core(v);var p=state.plugins.filter(function(x){return x.id===state.tab;})[0];if(p)plugin(v,p);}
+function show(){var v=$("view");v.textContent="";clearInterval(show.timer);if(state.tab==="core")return core(v);if(state.tab==="tasks")return taskView(v);var p=state.plugins.filter(function(x){return x.id===state.tab;})[0];if(p)plugin(v,p);}
+// ---- Tasks tab: own processes (server, overlay core, plugins, wake word app), optionally all processes ----
+function taskView(v){
+ var all=el("input",{type:"checkbox"});all.checked=!!state.allTasks;
+ var head=el("p",{cls:"hint",text:"wird gemessen …"}),table=el("table");
+ v.appendChild(el("section",{},[el("div",{cls:"head"},[el("h2",{text:"Task-Manager"}),el("div",{cls:"row"},[el("span",{cls:"meta",text:"alle Prozesse (inkl. System)"}),el("label",{cls:"switch small"},[all,el("span")])])]),head,el("div",{style:"overflow-x:auto"},[table])]));
+ function fmt(s){if(s<60)return s+" s";if(s<3600)return Math.floor(s/60)+" min";if(s<86400)return Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min";return Math.floor(s/86400)+" d "+Math.floor(s%86400/3600)+" h";}
+ function refresh(){api("GET","/tasks"+(all.checked?"?all=1":"")).then(function(r){
+  var y=r.system;head.textContent="TV: CPU "+(y.cpuPercent===null?"…":y.cpuPercent+" % von "+y.cpus+" Kernen")+" · RAM frei "+y.memAvailableMb+" von "+y.memTotalMb+" MB · Swap "+y.swapUsedMb+" von "+y.swapTotalMb+" MB · Last "+y.load.join(" / ")+" · hack-my-tizen: "+r.own.cpu+" % eines Kerns, "+r.own.rssMb+" MB";
+  table.textContent="";table.appendChild(el("tr",{},["PID","Prozess","Zuordnung","CPU (1 Kern)","RAM","Threads","Laufzeit"].map(function(h){return el("th",{text:h});})));
+  r.processes.forEach(function(x){table.appendChild(el("tr",{},[el("td",{text:String(x.pid)}),el("td",{text:x.program||x.name}),el("td",{text:x.owner?(x.label||x.owner):"System/App"}),el("td",{text:x.cpu===null?"…":x.cpu+" %"}),el("td",{text:x.rssMb+" MB"}),el("td",{text:String(x.threads)}),el("td",{text:fmt(x.uptimeS)})]));});
+ }).catch(function(e){head.textContent="Fehler: "+e.message;});}
+ all.onchange=function(){state.allTasks=all.checked;refresh();};
+ refresh();show.timer=setInterval(function(){if(document.visibilityState==="visible"&&state.tab==="tasks")refresh();},3000);
+}
 // ---- Core tab: overlay core, install, audit, overlay test ----
 function core(v){
  var rows=state.core.map(function(c){return el("tr",{},[el("td",{text:c.id}),el("td",{text:c.running?"läuft (PID "+c.pid+")":"gestoppt"}),el("td",{text:c.heartbeat?c.heartbeat.slice(11,19):"–"}),el("td",{text:c.error||""})]);});

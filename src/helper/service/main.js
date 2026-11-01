@@ -28,6 +28,11 @@ function stageOverlay(){try{fs.mkdirSync(overlayDir,{recursive:true,mode:0o777})
 // Secret broker store: the helper's private data area (owner, 0600), not readable by the SDK user plugins run as.
 var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',secretFile:'/opt/usr/home/owner/apps_rw/Ht6RtLocal/data/hmt/secrets.json',publicKey:pluginKey,runSDK:runSDK,installApp:installApp,launchApp:launchApp,core:fs.existsSync(path.join(__dirname,'../payload/OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60,match:'[O]verlayCore.dll'}]:[]});
 var captureCompat=require('./capture-compat.js')(plugins);
+// Task manager (read-only /proc): own processes = server, overlay core, plugin programs and the wake word app.
+var tasks=require('./tasks.js')({own:function(){
+ var list=plugins.ownProcesses().concat([{pid:process.pid,owner:'server',label:'hack-my-tizen server'}]);
+ try{fs.readdirSync('/proc').forEach(function(n){if(/^[0-9]+$/.test(n))try{if(/org\.example\.htwake/.test(fs.readFileSync('/proc/'+n+'/cmdline','utf8')))list.push({pid:Number(n),owner:'plugin:voice',label:'Wake-Word-App'});}catch(e){}});}catch(e){}
+ return list;}});
 plugins.cleanupPrevious().catch(function(){}).then(cleanupLegacy).catch(function(){}).then(function(){stageOverlay();plugins.autoStart(5000);});
 // Leftovers of the former built-in capture and voice controllers (before hack-my-tizen plugins): stop files that
 // would stop the plugin processes, and, once the homeassistant plugin holds its token in the secret broker, the
@@ -75,6 +80,8 @@ http.createServer(async function(req,res){
   return;
  }
  // Plugin administration (TV key): list, install signed packages, enable/disable, settings, secrets, actions.
+ // Task manager for the setup page (TV key): own processes, with ?all=1 every process on the TV.
+ if(req.method==='GET'&&(req.url==='/tasks'||req.url==='/tasks?all=1')){var tauth=req.headers.authorization||'';if(tauth!=='Bearer '+captureToken&&tauth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}reply(res,200,tasks.sample(req.url==='/tasks?all=1'));return;}
  if(req.url==='/plugins'||req.url.indexOf('/plugins/')===0||req.url.indexOf('/overlay/')===0){
   var pauth=req.headers.authorization||'';
   if(pauth!=='Bearer '+captureToken&&pauth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}

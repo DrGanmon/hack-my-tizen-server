@@ -7,6 +7,7 @@ test:
 	node tests/capture-compat.test.cjs
 	node tests/plugins.test.cjs
 	node tests/ws.test.cjs
+	node tests/tasks.test.cjs
 test-hdr-auto:
 	python3 tests/hdr_auto_test.py
 test-hdr:

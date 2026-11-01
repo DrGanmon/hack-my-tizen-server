@@ -386,8 +386,10 @@ module.exports=function(opts){
  }
  function autoStart(intervalMs){if(timer)return;timer=setInterval(function(){tick().catch(function(){});},intervalMs||5000);setTimeout(function(){tick().catch(function(){});},1000);}
  function enabled(id){return !!(state.plugins[id]&&state.plugins[id].enabled&&manifest(id));}
+ // Recorded process PIDs (setsid parents) with their owner, for the task manager.
+ function ownProcesses(){var out=[];Object.keys(procs).forEach(function(k){var r=procs[k],id=k.split('/')[0];if(r.pid)out.push({pid:r.pid,owner:core.some(function(c){return c.id===id;})?'core':'plugin:'+id,label:k});});return out;}
  function secretStored(id,name){var e=(loadSecrets()[id]||{})[name];return !!e;}
- return {secretStored:secretStored,cleanupPrevious:cleanupPrevious,subscribe:subscribe,enabled:enabled,overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
+ return {ownProcesses:ownProcesses,secretStored:secretStored,cleanupPrevious:cleanupPrevious,subscribe:subscribe,enabled:enabled,overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
   _tokens:tokens,_procs:procs};
 };
 module.exports.parsePackage=parsePackage;
