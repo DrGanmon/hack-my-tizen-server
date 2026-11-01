@@ -113,6 +113,17 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  assert.equal(fs.statSync(path.join(dir,'third/.secrets-test.json')).mode&0o777,0o600);
  await r.enable('base',false);
  await r.enable('user',false);
+ // Upload areas: name, size, type marker and count are checked; files are listed and can be deleted.
+ const fp={...demo,id:'files',processes:[],uploads:{models:{label:'Modelle',extension:'.tflite',max_bytes:64,max_files:2,magic:'TFL3',magic_offset:4}},settings:{word:{type:'string',default:'a',suggest:[{value:'a',label:'A'}],suggest_upload:'models'}}};
+ await r.install(pack(fp,[]));const good=Buffer.concat([Buffer.from('xxxxTFL3'),Buffer.alloc(8)]);
+ assert.deepEqual(await r.admin({method:'POST'},'/plugins/files/uploads/models?file=hey_pixel.tflite',good),{stored:'hey_pixel.tflite',size:16});
+ for(const [file,data,msg] of [['bad.tflite',Buffer.from('xxxxNOPE0000'),/not a/],['Hey Pixel.tflite',good,/Not found|file name/],['x.onnx',good,/file name/],['big.tflite',Buffer.concat([good,Buffer.alloc(100)]),/size/]])
+  await assert.rejects(r.admin({method:'POST'},'/plugins/files/uploads/models?file='+encodeURIComponent(file),data),msg);
+ assert.deepEqual((await r.admin({method:'GET'},'/plugins/files/uploads/models')).map(f=>f.file),['hey_pixel.tflite']);
+ assert.equal(r.list().find(x=>x.id==='files').uploads[0].files.length,1);
+ await r.admin({method:'POST'},'/plugins/files/uploads/models?file=two.tflite',good);await assert.rejects(r.admin({method:'POST'},'/plugins/files/uploads/models?file=three.tflite',good),/at most 2/);
+ await r.admin({method:'DELETE'},'/plugins/files/uploads/models/two.tflite');assert.equal((await r.admin({method:'GET'},'/plugins/files/uploads/models')).length,1);
+ assert.throws(()=>core.validateManifest({...fp,uploads:{models:{extension:'tflite',max_bytes:1,max_files:1}}}),/upload/);
  // Overlay core: a server-owned process registers as core, receives validated commands queued by plugins.
  const coreDir=path.join(dir,'core-overlay');fs.mkdirSync(coreDir,{recursive:true});fs.writeFileSync(path.join(coreDir,'core.sh'),'#!/bin/sh\nsleep 30\n',{mode:0o755});
  const q=core({dir:path.join(dir,'second'),publicKey:keys.publicKey,runSDK,now:()=>clock,core:[{id:'overlay',dir:coreDir,run:['core.sh'],heartbeat:60}]});
@@ -130,5 +141,5 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  assert.equal(q.list().length,0);assert.equal((await q.admin({method:'GET'},'/plugins')).core[0].id,'overlay');
  await runSDK('kill '+q._procs['overlay/overlay'].pid+' 2>/dev/null; true');
  fs.rmSync(dir,{recursive:true,force:true});
- console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall, overlay core with validated command queue, dependency settings, declared apps, secret broker with grants, rotation and audit, UI registration, webhook push, live view, cleanup after server restart.');
+ console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall, overlay core with validated command queue, dependency settings, declared apps, secret broker with grants, rotation and audit, UI registration, webhook push, live view, cleanup after server restart, upload areas.');
 })().catch(e=>{console.error(e);fs.rmSync(dir,{recursive:true,force:true});process.exitCode=1;});

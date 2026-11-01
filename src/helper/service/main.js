@@ -73,7 +73,7 @@ http.createServer(async function(req,res){
  if(req.url==='/plugins'||req.url.indexOf('/plugins/')===0||req.url.indexOf('/overlay/')===0){
   var pauth=req.headers.authorization||'';
   if(pauth!=='Bearer '+captureToken&&pauth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
-  try{var install=req.url==='/plugins/install';var pbody=req.method==='POST'?await readBody(req,install?48*1024*1024:65536,install):null;reply(res,200,await plugins.admin(req,req.url,pbody));}
+  try{var install=req.url==='/plugins/install',upload=/\/uploads\/[a-z0-9_-]+\?file=/.test(req.url),raw=install||upload;var pbody=req.method==='POST'?await readBody(req,install?48*1024*1024:upload?16*1024*1024:65536,raw):null;reply(res,200,await plugins.admin(req,req.url,pbody));}
   catch(e){reply(res,e.status||500,{error:String(e.message||e)});}
   return;
  }

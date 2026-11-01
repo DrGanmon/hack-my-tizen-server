@@ -74,27 +74,44 @@ function plugin(v,p){
  v.appendChild(el("section",{},[el("div",{cls:"head"},[el("div",{},[el("div",{cls:"title",text:p.name}),el("div",{cls:"meta",text:"v"+p.version+(p.depends.length?" · braucht "+p.depends.join(", "):"")+(p.blocked?" · "+p.blocked:"")})]),el("label",{cls:"switch"},[sw,el("span")])]),
   el("p",{cls:"hint",text:st||"keine Prozesse"})]));
  api("GET","/plugins/"+p.id+"/settings").then(function(values){
-  var form={},sections=p.ui&&p.ui.sections?p.ui.sections:[{title:"Einstellungen",fields:Object.keys(p.settings).concat(p.secrets.map(function(s){return s.name;}))}];
+  var form={},sections=p.ui&&p.ui.sections?p.ui.sections:[{title:"Einstellungen",fields:Object.keys(p.settings).concat(p.secrets.map(function(s){return s.name;})).concat((p.uploads||[]).map(function(u){return u.name;}))}];
   sections.forEach(function(sec){var box=el("section",{},[el("h2",{text:sec.title}),sec.hint?el("p",{cls:"hint",text:sec.hint}):null]);
    sec.fields.forEach(function(name){var secret=p.secrets.filter(function(s){return s.name===name;})[0];
     if(secret){var inp=el("input",{type:"password",autocomplete:"new-password",placeholder:secret.stored?"gespeichert"+(secret.updated?" am "+secret.updated.slice(0,10):"")+" – leer lassen zum Behalten":"nicht gesetzt"});
      box.appendChild(el("label",{text:secret.label}));box.appendChild(el("div",{cls:"row"},[inp,el("button",{cls:"secondary",text:"speichern",onclick:function(){if(!inp.value)return;api("POST","/plugins/"+p.id+"/secrets",{name:name,value:inp.value}).then(function(){inp.value="";say("Geheimnis gespeichert");load();}).catch(function(e){say("Fehler: "+e.message,true);});}})]));return;}
+    var upl=(p.uploads||[]).filter(function(u){return u.name===name;})[0];if(upl){uploads(box,p,upl);return;}
     var f=p.settings[name];if(!f)return;
     if(sec.widget==="rules"&&f.type==="json"){form[name]=rules(box,values[name]||[]);return;}
-    form[name]=field(box,name,f,values[name]);});
+    form[name]=field(box,name,f,values[name],p);});
    v.appendChild(box);});
   v.appendChild(el("div",{cls:"row"},[el("button",{text:"Einstellungen speichern",onclick:function(){var body={};try{Object.keys(form).forEach(function(k){body[k]=form[k]();});}catch(e){say(e.message,true);return;}
    api("POST","/plugins/"+p.id+"/settings",body).then(function(){say("Gespeichert – das Plugin übernimmt die Werte");}).catch(function(e){say("Fehler: "+e.message,true);});}})].concat(p.actions.map(function(a){return el("button",{cls:"secondary",text:a,onclick:function(){api("POST","/plugins/"+p.id+"/actions/"+a,{}).then(function(){say("Aktion "+a+" ausgelöst");});}});}))));
   if(!p.ui||p.ui.live!==false){var term=el("div",{cls:"term"});v.appendChild(el("section",{},[el("h2",{text:"Live: Protokoll & Ereignisse"}),term]));live(p.id,term);}
  }).catch(function(e){say("Fehler: "+e.message,true);});
 }
-function field(box,name,f,value){
+function field(box,name,f,value,p){
  box.appendChild(el("label",{text:f.label||name}));
+ // Suggestions (and files of an upload area as "custom:<file>") become a selection list.
+ if(f.type==="string"&&(f.suggest||f.suggest_upload)){var sel=el("select"),opts=(f.suggest||[]).slice();
+  var u=(p&&p.uploads||[]).filter(function(x){return x.name===f.suggest_upload;})[0];if(u)u.files.forEach(function(x){opts.push({value:"custom:"+x.file,label:"Eigenes Modell: "+x.file});});
+  if(value&&!opts.some(function(o){return o.value===value;}))opts.push({value:value,label:value});
+  opts.forEach(function(o){sel.appendChild(el("option",{value:o.value,text:o.label}));});sel.value=value||(opts[0]&&opts[0].value)||"";box.appendChild(sel);return function(){return sel.value;};}
  if(f.type==="bool"){var c=el("input",{type:"checkbox"});c.checked=!!value;box.appendChild(el("label",{cls:"switch small"},[c,el("span")]));return function(){return c.checked;};}
  if(f.type==="enum"){var s=el("select");f.values.forEach(function(x){s.appendChild(el("option",{value:x,text:x}));});s.value=value;box.appendChild(s);return function(){return s.value;};}
  if(f.type==="json"){var t=el("textarea");t.value=JSON.stringify(value,null,1);box.appendChild(t);return function(){try{return JSON.parse(t.value||"null");}catch(e){throw new Error((f.label||name)+": kein gültiges JSON");}};}
  var i=el("input",{type:f.type==="int"||f.type==="number"?"number":"text",step:f.type==="number"?"any":"1"});if(f.min!==undefined)i.min=f.min;if(f.max!==undefined)i.max=f.max;i.value=value===null||value===undefined?"":value;box.appendChild(i);
  return function(){return f.type==="int"?parseInt(i.value,10):f.type==="number"?Number(i.value):i.value.trim();};
+}
+// Upload area of a plugin (e.g. own wake word models): list, upload, delete. The server checks name, size and type.
+function uploads(box,p,u){
+ box.appendChild(el("label",{text:u.label+" ("+u.extension+", bis "+Math.round(u.max_bytes/1048576)+" MB)"}));
+ var list=el("table");u.files.forEach(function(f){list.appendChild(el("tr",{},[el("td",{text:f.file}),el("td",{text:Math.round(f.size/1024)+" KB"}),el("td",{text:f.uploaded.slice(0,10)}),
+  el("td",{},[el("button",{cls:"secondary",text:"löschen",onclick:function(){api("DELETE","/plugins/"+p.id+"/uploads/"+u.name+"/"+f.file).then(function(){say(f.file+" gelöscht");load();}).catch(function(e){say("Fehler: "+e.message,true);});}})])]));});
+ if(!u.files.length)list.appendChild(el("tr",{},[el("td",{text:"noch keine Dateien"})]));box.appendChild(list);
+ var input=el("input",{type:"file",accept:u.extension});
+ box.appendChild(el("div",{cls:"row"},[input,el("button",{cls:"secondary",text:"hochladen",onclick:function(){var f=input.files[0];if(!f)return;
+  var name=f.name.toLowerCase().replace(/[^a-z0-9_.-]/g,"_");if(name.slice(-u.extension.length)!==u.extension)name+=u.extension;
+  f.arrayBuffer().then(function(b){return api("POST","/plugins/"+p.id+"/uploads/"+u.name+"?file="+encodeURIComponent(name),b,true);}).then(function(r){say(r.stored+" hochgeladen");load();}).catch(function(e){say("Fehler: "+e.message,true);});}})]));
 }
 // Rules editor (notifications) with JSON export and import.
 var ICONS=["info","lock","unlock","fish","washer","dryer","dishwasher","oven","bell","alarm","warning","water","package","vacuum","door","trash"];

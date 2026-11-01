@@ -16,6 +16,8 @@ function validateField(name,f){
  var types=['int','number','string','bool','enum','json'];if(types.indexOf(f.type)<0)fail('setting '+name+': unknown type');
  if(f.label!==undefined&&(typeof f.label!=='string'||f.label.length>80))fail('setting '+name+': label');
  if(f.type==='enum'&&!(Array.isArray(f.values)&&f.values.length>0&&f.values.length<=50&&f.values.every(function(v){return typeof v==='string'&&v.length<=64;})))fail('setting '+name+': values');
+ if(f.suggest_upload!==undefined&&!NAME_RE.test(f.suggest_upload))fail('setting '+name+': suggest_upload');
+ if(f.suggest!==undefined&&!(Array.isArray(f.suggest)&&f.suggest.length<=20&&f.suggest.every(function(v){return isObject(v)&&typeof v.value==='string'&&typeof v.label==='string'&&v.label.length<=60;})))fail('setting '+name+': suggest');
  if(f.type==='string'&&f.pattern!==undefined){if(typeof f.pattern!=='string'||f.pattern.length>300)fail('setting '+name+': pattern');try{new RegExp(f.pattern);}catch(e){fail('setting '+name+': pattern');}}
  var d=f.default;if(d!==undefined){try{coerce(f,d);}catch(e){fail('setting '+name+': default '+e.message);}}
 }
@@ -45,6 +47,8 @@ function validateManifest(m){
  var secrets=m.secrets||{};if(!isObject(secrets)||Object.keys(secrets).length>8)fail('manifest secrets invalid');
  Object.keys(secrets).forEach(function(k){var s=secrets[k];if(!NAME_RE.test(k)||!isObject(s)||(s.pattern!==undefined&&typeof s.pattern!=='string'))fail('secret '+k+' invalid');if(s.pattern)try{new RegExp(s.pattern);}catch(e){fail('secret '+k+': pattern');}});
  var uses=m.uses_secrets||[];if(!Array.isArray(uses)||uses.length>8||!uses.every(function(u){return typeof u==='string'&&/^[a-z][a-z0-9-]{1,31}\/[a-z][a-z0-9_-]{0,31}$/.test(u)&&(m.depends||[]).indexOf(u.split('/')[0])>=0;}))fail('manifest uses_secrets invalid (owner must be a dependency)');
+ var uploads=m.uploads||{};if(!isObject(uploads)||Object.keys(uploads).length>4)fail('manifest uploads invalid');
+ Object.keys(uploads).forEach(function(k){var u=uploads[k];if(!NAME_RE.test(k)||!isObject(u)||!/^\.[a-z0-9]{1,8}$/.test(u.extension||'')||!(Number.isInteger(u.max_bytes)&&u.max_bytes>0&&u.max_bytes<=16*1024*1024)||!(Number.isInteger(u.max_files)&&u.max_files>=1&&u.max_files<=20)||(u.magic!==undefined&&!/^[A-Za-z0-9]{1,8}$/.test(u.magic))||(u.magic_offset!==undefined&&!(Number.isInteger(u.magic_offset)&&u.magic_offset>=0&&u.magic_offset<=64)))fail('upload '+k+' invalid');});
  var actions=m.actions||[];if(!Array.isArray(actions)||actions.length>16||!actions.every(function(a){return NAME_RE.test(a);}))fail('manifest actions invalid');
  return m;
 }
@@ -52,7 +56,7 @@ function validateManifest(m){
 // {"sections":[{"title":"…","fields":["setting or secret name",…],"widget":"rules"|undefined,"hint":"…"}],"live":true}
 function validateUi(m,ui){
  if(!isObject(ui)||!Array.isArray(ui.sections)||ui.sections.length>12||JSON.stringify(ui).length>32768)fail('ui invalid');
- var known=Object.keys(m.settings||{}).concat(Object.keys(m.secrets||{}));
+ var known=Object.keys(m.settings||{}).concat(Object.keys(m.secrets||{})).concat(Object.keys(m.uploads||{}));
  return {live:ui.live!==false,sections:ui.sections.map(function(sec){
   if(!isObject(sec)||typeof sec.title!=='string'||!sec.title||sec.title.length>60||/[<>]/.test(sec.title))fail('ui section title');
   if(!Array.isArray(sec.fields)||sec.fields.length>20||!sec.fields.every(function(f){return known.indexOf(f)>=0;}))fail('ui fields must be manifest settings or secrets');
@@ -166,6 +170,19 @@ module.exports=function(opts){
   if(who!==owner&&(own.uses_secrets||[]).indexOf(owner+'/'+name)<0){record(who,owner,name,'denied');var f=new Error('Forbidden');f.status=403;throw f;}
   var e=(loadSecrets()[owner]||{})[name];record(who,owner,name,e?'read':'missing');if(!e){var n=new Error('not set');n.status=404;throw n;}return {value:e.value,updated:e.updated};
  }
+ // ---- Uploads: files a plugin declares (e.g. own wake word models), stored readable for the plugin's processes ----
+ var uploadsDir=path.join(root,'uploads');
+ function uploadDef(id,name){var m=manifest(id);var u=m&&m.uploads&&m.uploads[name];if(!u)fail('unknown upload area');return u;}
+ function listUploads(id,name){var u=uploadDef(id,name),dir=path.join(uploadsDir,id,name);try{return fs.readdirSync(dir).filter(function(f){return f.slice(-u.extension.length)===u.extension;}).sort().map(function(f){var st=fs.statSync(path.join(dir,f));return {file:f,size:st.size,uploaded:st.mtime.toISOString()};});}catch(e){return [];}}
+ function storeUpload(id,name,file,data){
+  var u=uploadDef(id,name);if(!new RegExp('^[a-z0-9_-]{1,40}'+u.extension.replace('.','\\.')+'$').test(file||''))fail('file name: lower case letters, digits, - and _ with '+u.extension);
+  if(!Buffer.isBuffer(data)||!data.length||data.length>u.max_bytes)fail('file size 1..'+u.max_bytes+' bytes');
+  if(u.magic&&data.slice(u.magic_offset||0,(u.magic_offset||0)+u.magic.length).toString('ascii')!==u.magic)fail('not a '+u.extension+' file');
+  var existing=listUploads(id,name);if(existing.length>=u.max_files&&!existing.some(function(e){return e.file===file;}))fail('at most '+u.max_files+' files');
+  var dir=path.join(uploadsDir,id,name);fs.mkdirSync(dir,{recursive:true,mode:0o755});fs.writeFileSync(path.join(dir,file+'.tmp'),data,{mode:0o644});fs.renameSync(path.join(dir,file+'.tmp'),path.join(dir,file));
+  publish('core','uploads.changed',{name:name,file:file},id);return {stored:file,size:data.length};
+ }
+ function deleteUpload(id,name,file){uploadDef(id,name);if(!/^[a-z0-9_-]{1,40}\.[a-z0-9]{1,8}$/.test(file))fail('file name');try{fs.unlinkSync(path.join(uploadsDir,id,name,file));}catch(e){fail('no such file');}publish('core','uploads.changed',{name:name,file:file,deleted:true},id);return {deleted:file};}
  // ---- Processes ----
  async function startProcess(id,p){
   var k=key(id,p.name),token=crypto.randomBytes(24).toString('hex'),coreEntry=core.filter(function(c){return c.id===id;})[0],dir=coreEntry?coreEntry.dir:path.join(pluginsDir,id);
@@ -241,6 +258,7 @@ module.exports=function(opts){
   await stopPlugin(id);try{removeTree(path.join(pluginsDir,id));}catch(e){}
   try{await runSDK(inRoot('rm -rf secrets/'+id));}catch(e){}
   var st=loadSecrets();if(st[id]){delete st[id];saveSecrets(st);}
+  try{removeTree(path.join(uploadsDir,id));}catch(e){}
   try{fs.unlinkSync(path.join(settingsDir,id+'.json'));}catch(e){}
   delete state.plugins[id];saveState();publish('core','plugin.removed',{id:id});return {removed:id};
  }
@@ -251,6 +269,7 @@ module.exports=function(opts){
    var m=manifest(id)||{},info=state.plugins[id];
    return {id:id,name:m.name||id,version:m.version||info.version,enabled:!!info.enabled,blocked:info.blocked||null,depends:m.depends||[],actions:m.actions||[],
     settings:m.settings||{},secrets:Object.keys(m.secrets||{}).map(function(n){var e=(store[id]||{})[n];return {name:n,label:(m.secrets[n].label||n),stored:!!e,updated:e?e.updated:null};}),uses_secrets:m.uses_secrets||[],
+    uploads:Object.keys(m.uploads||{}).map(function(n){var u=m.uploads[n];return {name:n,label:u.label||n,extension:u.extension,max_bytes:u.max_bytes,files:listUploads(id,n)};}),
     ui:info.ui||null,processes:(m.processes||[]).map(function(p){var r=procs[key(id,p.name)]||{};return {name:p.name,webhook:!!r.webhook,webhookStatus:r.webhookStatus||null,pid:r.pid||null,running:!!(r.pid&&alive(r.pid)),registered:r.registered?new Date(r.registered).toISOString():null,heartbeat:r.heartbeat?new Date(r.heartbeat).toISOString():null,status:r.status||null,failures:r.failures||0,error:r.error||null};})};
   });
  }
@@ -322,6 +341,8 @@ module.exports=function(opts){
   // Overlay test from the setup page or tools (TV key): same validation as for plugins.
   var ot=/^\/overlay\/(state|card|panel)$/.exec(url);if(req.method==='POST'&&ot)return overlayCommand(ot[1],body,'core');
   if(req.method==='POST'&&url==='/plugins/install')return await install(body);
+  var up=/^\/plugins\/([a-z][a-z0-9-]{1,31})\/uploads\/([a-z][a-z0-9_-]{0,31})(?:\/([a-z0-9_.-]{1,60})|\?file=([a-z0-9_.-]{1,60}))?$/.exec(url);
+  if(up){if(req.method==='GET'&&!up[3]&&!up[4])return listUploads(up[1],up[2]);if(req.method==='POST'&&up[4])return storeUpload(up[1],up[2],up[4],body);if(req.method==='DELETE'&&up[3])return deleteUpload(up[1],up[2],up[3]);var e4=new Error('Not found');e4.status=404;throw e4;}
   var m=/^\/plugins\/([a-z][a-z0-9-]{1,31})(\/(enable|disable|settings|secrets|actions\/([a-z][a-z0-9_-]{0,31})))?$/.exec(url);if(!m){var e=new Error('Not found');e.status=404;throw e;}
   var id=m[1],what=m[3];
   if(req.method==='DELETE'&&!what)return await uninstall(id);
