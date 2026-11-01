@@ -3,9 +3,8 @@ build:
 	python3 tools/build.py
 test:
 	node tests/ui-start.test.cjs
-	node tests/autostart.test.cjs
 	python3 tests/helper_output_test.py
-	node tests/assistant.test.cjs
+	node tests/capture-compat.test.cjs
 	node tests/plugins.test.cjs
 	node tests/ws.test.cjs
 test-hdr-auto:

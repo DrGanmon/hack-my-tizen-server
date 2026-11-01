@@ -61,6 +61,8 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  await assert.rejects(p.runtime(req('POST'),'/hmt/v1/register',{ui:{sections:[{title:'X',fields:['nope']}]}}),/ui fields/);
  await p.runtime(req('POST'),'/hmt/v1/register',{webhook:'http://127.0.0.1:'+port+'/hmt',ui:{sections:[{title:'Verbindung',fields:['url','token']},{title:'Regeln',fields:['rules'],widget:'rules'}]}});
  assert.equal(p.list()[0].ui.sections[1].widget,'rules');
+ await p.runtime(req('POST'),'/hmt/v1/register',{ui:{sections:[{title:'V',fields:['mode']}],choices:{mode:[{value:'a',label:'Pipeline A'}]}}});assert.equal(p.list()[0].ui.choices.mode[0].label,'Pipeline A');
+ await assert.rejects(p.runtime(req('POST'),'/hmt/v1/register',{ui:{sections:[],choices:{nope:[]}}}),/choices/);
  const lines=[];const stop=p.subscribe('demo',m=>lines.push(m));
  await p.admin({method:'POST'},'/plugins/demo/settings',{fps:31});await new Promise(r=>setTimeout(r,300));
  assert(pushed.some(x=>x.auth==='Bearer '+token&&x.body.type==='settings.changed'&&x.body.data.fps===31),'settings pushed to webhook');

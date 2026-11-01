@@ -82,7 +82,7 @@ function plugin(v,p){
     var upl=(p.uploads||[]).filter(function(u){return u.name===name;})[0];if(upl){uploads(box,p,upl);return;}
     var f=p.settings[name];if(!f)return;
     if(sec.widget==="rules"&&f.type==="json"){form[name]=rules(box,values[name]||[]);return;}
-    form[name]=field(box,name,f,values[name],p);});
+    form[name]=field(box,name,(p.ui&&p.ui.choices&&p.ui.choices[name])?Object.assign({},f,{suggest:p.ui.choices[name]}):f,values[name],p);});
    v.appendChild(box);});
   v.appendChild(el("div",{cls:"row"},[el("button",{text:"Einstellungen speichern",onclick:function(){var body={};try{Object.keys(form).forEach(function(k){body[k]=form[k]();});}catch(e){say(e.message,true);return;}
    api("POST","/plugins/"+p.id+"/settings",body).then(function(){say("Gespeichert – das Plugin übernimmt die Werte");}).catch(function(e){say("Fehler: "+e.message,true);});}})].concat(p.actions.map(function(a){return el("button",{cls:"secondary",text:a,onclick:function(){api("POST","/plugins/"+p.id+"/actions/"+a,{}).then(function(){say("Aktion "+a+" ausgelöst");});}});}))));

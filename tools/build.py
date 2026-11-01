@@ -31,8 +31,8 @@ def main():
  # Public key for hack-my-tizen plugin packages (tools/build_plugin.py --init-key); private key stays local.
  pub=ROOT/'.private/signing/plugin-signing.pub'
  if pub.exists():shutil.copy2(pub,stage/'helper/service/plugin-signing.pub')
- # Keep UI and helper defaults consistent with the private, device-specific profile.
- controller=stage/'helper/service/capture-controller.js';s=controller.read_text().replace('ws://192.168.1.20:8090',cfg['hyperhdr_url']);controller.write_text(s)
+ # Keep UI defaults consistent with the private, device-specific profile (the HyperHDR address itself is a setting
+ # of the ambilight plugin).
  ui=stage/'ui/js/wsClient.js';s=ui.read_text().replace('ws://192.168.1.20:8090',cfg['hyperhdr_url']).replace('HyperHDR 192.168.1.20:8090','HyperHDR '+cfg['hyperhdr_url'][5:]);ui.write_text(s)
  navigation=stage/'ui/js/navigation.js';navigation.write_text(navigation.read_text().replace('192.0.2.10',cfg['tv_ip']))
  (stage/'ui/js/runner-config.js').write_text('window.HYPERTIZEN_CAPTURE_TOKEN='+json.dumps(secret('capture-token.txt'))+';\n')

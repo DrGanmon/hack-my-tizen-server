@@ -114,7 +114,7 @@ Kern-Token erlaubt, Plugin-Routen umgekehrt nicht. Befehle (einschließlich Zuga
 
 **Anmeldung mit UI und Webhook:** `POST /hmt/v1/register` nimmt zusätzlich `ui` und `webhook` an. `ui` beschreibt die
 Einstellungsseite des Plugins (`{"sections":[{"title","fields":[Einstellungs- oder Geheimnisnamen],"widget":"rules"?,"hint"?}],"live":true}`);
-die Werte prüft der Server weiter gegen das signierte Manifest-Schema. `webhook` ist eine lokale Adresse
+die Werte prüft der Server weiter gegen das signierte Manifest-Schema. Optional `choices` (`{"<einstellung>":[{"value","label"}]}`), z. B. die Pipelines des verbundenen Home Assistant, erscheinen als Auswahlliste. `webhook` ist eine lokale Adresse
 (`http://127.0.0.1:<port>/<pfad>`), an die der Server Ereignisse (z. B. `settings.changed`, `secrets.changed`, `action`)
 mit `Authorization: Bearer <Prozess-Token>` schickt; ohne Webhook holt das Plugin sie per Long-Poll. Gemeinsame
 Client-Klasse für C#-Plugins: `src/plugins/common/HmtClient.cs`.
@@ -154,6 +154,6 @@ Zeilen seiner Prozessprotokolle. Der TV-Schlüssel wird als Subprotokoll `hmt.<s
 4. **Plugin homeassistant:** HA-Verbindung, Regeln, Klingel aus EchoProbe herausgelöst; nutzt den Overlay-Kern.
 5. **Plugin voice:** Sprachdienst ohne Overlay/HA-Regeln, Wake-Word-App als Teil des Pakets; nutzt Overlay und die
    HA-Verbindung des homeassistant-Plugins (Ereignis/Abhängigkeit).
-6. **Aufräumen:** alte Routen (`/capture/*`, `/assistant/*`) und Controller entfernen, Einstellungen übernehmen.
+6. **Aufräumen (erledigt, 1.11.):** alte Controller (`capture-controller.js`, `voice-controller.js`, `assistant.js`) und `/assistant/*` entfernt; `/assistant` leitet auf `/hmt`; `/capture/*` bedient weiter die HyperTizen-UI-App und `tools/tv.py`, jetzt über das Plugin ambilight (`capture-compat.js`). Der Server löscht beim Start alte Stoppdateien und – sobald das HA-Token im Secret-Broker liegt – die alten Geheimnis- und Einstellungsdateien im SDK-Bereich.
 
 Jede Etappe wird am Rechner getestet; Einspielen auf den TV nur mit Freigabe (siehe AGENTS.md).

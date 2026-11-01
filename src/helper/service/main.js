@@ -4,8 +4,6 @@ var platform=require('./platform.js'), sdb=require('./sdb.js');
 var token=fs.readFileSync(path.join(__dirname,'control-token.txt'),'utf8').trim();
 var preflight=null;
 var captureToken=fs.readFileSync(path.join(__dirname,'capture-token.txt'),'utf8').trim();
-var capture=require('./capture-controller.js')(runSDK);
-var assistant=require('./assistant.js')(runSDK);
 // Launches only the wake word app through sdbd (same mechanism as open-ui).
 // Only our own apps (org.example.*), through the same sdbd queue as all SDK commands.
 async function launchApp(appId){
@@ -20,7 +18,6 @@ async function installApp(pkg,file){
   try{return await sdb.exec(client,'shell:0 vd_appinstall '+pkg+' '+file,{timeout:120000});}finally{sdb.close(client);}});
 }
 function sdbQueued(fn){var run=(runSDK.queue||Promise.resolve()).then(fn);runSDK.queue=run.catch(function(){});return run;}
-var voice=require('./voice-controller.js')(runSDK,launchApp);
 // hack-my-tizen plugin core (docs/ARCHITECTURE.md). Without the bundled public key no package can be installed.
 var pluginKey=null;try{pluginKey=crypto.createPublicKey(fs.readFileSync(path.join(__dirname,'plugin-signing.pub')));}catch(e){}
 // Overlay core (server-owned process): staged from the payload into the SDK area whenever its files changed.
@@ -29,13 +26,21 @@ var overlayDir='/home/owner/share/tmp/sdk_tools/hmt/core/overlay';
 // its files replaced underneath it).
 function stageOverlay(){try{fs.mkdirSync(overlayDir,{recursive:true,mode:0o777});['OverlayCore.dll','OverlayCore.deps.json','OverlayCore.runtimeconfig.json'].forEach(function(n){var src=path.join(__dirname,'../payload',n),dst=path.join(overlayDir,n);var data=fs.readFileSync(src);var same=false;try{same=fs.readFileSync(dst).equals(data);}catch(e){}if(!same)fs.writeFileSync(dst,data,{mode:0o644});});}catch(e){}}
 // Secret broker store: the helper's private data area (owner, 0600), not readable by the SDK user plugins run as.
-var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',secretFile:'/opt/usr/home/owner/apps_rw/Ht6RtLocal/data/hmt/secrets.json',publicKey:pluginKey,runSDK:runSDK,installApp:installApp,launchApp:launchApp,beforeStart:async function(id){if(id==='ambilight')await capture.handOver();if(id==='voice')await voice.handOver();},core:fs.existsSync(path.join(__dirname,'../payload/OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60,match:'[O]verlayCore.dll'}]:[]});
-plugins.cleanupPrevious().catch(function(){}).then(function(){stageOverlay();plugins.autoStart(5000);});
-capture.setManaged(function(){return plugins.enabled('ambilight');});
-voice.setManaged(function(){return plugins.enabled('voice');});
+var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',secretFile:'/opt/usr/home/owner/apps_rw/Ht6RtLocal/data/hmt/secrets.json',publicKey:pluginKey,runSDK:runSDK,installApp:installApp,launchApp:launchApp,core:fs.existsSync(path.join(__dirname,'../payload/OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60,match:'[O]verlayCore.dll'}]:[]});
+var captureCompat=require('./capture-compat.js')(plugins);
+plugins.cleanupPrevious().catch(function(){}).then(cleanupLegacy).catch(function(){}).then(function(){stageOverlay();plugins.autoStart(5000);});
+// Leftovers of the former built-in capture and voice controllers (before hack-my-tizen plugins): stop files that
+// would stop the plugin processes, and, once the homeassistant plugin holds its token in the secret broker, the
+// former secret and settings files in the SDK area (the last copies of the HA token and go2rtc password there).
+async function cleanupLegacy(){
+ ['/tmp/hypertizen-capture.stop','/tmp/hypertizen-voice.stop','/home/owner/share/tmp/sdk_tools/ht-voice.stop'].forEach(function(f){try{fs.unlinkSync(f);}catch(e){}});
+ if(!plugins.secretStored('homeassistant','token'))return;
+ var stage='/home/owner/share/tmp/sdk_tools/';
+ var files=['ht-assistant.json','ht-assistant-incoming.json','ht-go2rtc.json','ht-go2rtc-incoming.json','ht-assistant-meta.json','ht-voice-config.json','ht-voice-settings.json','ht-capture-config.json','ht-hdr-mode.txt','ht-hdr-profile.txt','ht-hdr-auto.txt','ht-capture-mode.txt','ht-capture-fps.txt','ht-capture-size.txt','ht-autostart.log'];
+ await runSDK('cd '+stage+' && rm -f '+files.join(' ')+'; echo HT_LEGACY_REMOVED');
+ files.forEach(function(f){try{fs.unlinkSync(stage+f);}catch(e){}});
+}
 function readBody(req,limit,raw){return new Promise(function(resolve,reject){var parts=[],size=0;req.on('data',function(c){size+=c.length;if(size>limit){reject(Object.assign(new Error('Too large'),{status:413}));req.destroy();return;}parts.push(c);});req.on('end',function(){var b=Buffer.concat(parts);if(raw){resolve(b);return;}if(!b.length){resolve(null);return;}try{resolve(JSON.parse(b.toString('utf8')));}catch(e){reject(Object.assign(new Error('Invalid JSON'),{status:400}));}});req.on('error',reject);});}
-voice.autoStart();
-capture.autoStart();
 // sdbd accepts only one connection at a time: all SDK commands of capture, voice and the plugin supervisor run one
 // after another instead of failing with "closed before handshake".
 // A connection right after the previous one can still be refused while sdbd tears the old one down: retry those.
@@ -79,54 +84,12 @@ http.createServer(async function(req,res){
  }
  // The former voice setup page moved into the hack-my-tizen page (plugin tabs); old bookmarks are redirected.
  if(req.method==='GET'&&(req.url==='/assistant'||req.url==='/assistant/')){res.writeHead(302,{'Location':'/hmt','Cache-Control':'no-store'});res.end();return;}
- // Former voice configuration API (capture or control token), still used while the legacy controllers exist.
- if(req.url==='/assistant/config'){
-  var assistantAuth=req.headers.authorization||'';
-  if(assistantAuth!=='Bearer '+captureToken&&assistantAuth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
-  try{
-   if(req.method==='GET'){reply(res,200,assistant.status());return;}
-   if(req.method==='DELETE'){reply(res,200,await assistant.clear());return;}
-   if(req.method==='POST'){var body='';for await(var part of req){body+=part;if(body.length>4096){reply(res,413,{error:'Too large'});return;}}var meta=await assistant.store(JSON.parse(body));try{await voice.restart();}catch(e){}reply(res,200,meta);return;}
-   reply(res,405,{error:'Method not allowed'});return;
-  }catch(e){reply(res,400,{error:String(e.message||e)});return;}
- }
- // go2rtc credentials for the doorbell live picture (stored like the token, never returned).
- if(req.url==='/assistant/camera-auth'){
-  var cameraAuth=req.headers.authorization||'';
-  if(cameraAuth!=='Bearer '+captureToken&&cameraAuth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
-  if(req.method!=='POST'){reply(res,405,{error:'Method not allowed'});return;}
-  try{var cbody='';for await(var cpart of req){cbody+=cpart;if(cbody.length>1024){reply(res,413,{error:'Too large'});return;}}reply(res,200,await assistant.storeCamera(JSON.parse(cbody)));return;}
-  catch(e){reply(res,400,{error:String(e.message||e)});return;}
- }
- // Voice service: status, on/off and duck settings (same TV key as the setup page).
- if(req.url==='/assistant/service'||req.url==='/assistant/settings'||req.url==='/assistant/pipelines'){
-  var voiceAuth=req.headers.authorization||'';
-  if(voiceAuth!=='Bearer '+captureToken&&voiceAuth!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
-  try{
-   if(req.method==='GET'&&req.url==='/assistant/service'){reply(res,200,voice.status());return;}
-   if(req.method==='GET'&&req.url==='/assistant/pipelines'){reply(res,200,await voice.listPipelines());return;}
-   if(req.method==='POST'){
-    var vbody='';for await(var vpart of req){vbody+=vpart;if(vbody.length>16384){reply(res,413,{error:'Too large'});return;}}var v=JSON.parse(vbody);
-    if(req.url==='/assistant/settings'){reply(res,200,await voice.updateSettings(v));return;}
-    if(typeof v.enabled!=='boolean'){reply(res,400,{error:'Expected boolean enabled'});return;}
-    reply(res,200,v.enabled?await voice.start():await voice.stop());return;
-   }
-   reply(res,405,{error:'Method not allowed'});return;
-  }catch(e){reply(res,400,{error:String(e.message||e)});return;}
- }
+ // /capture/* for the HyperTizen UI app and tools: served by the ambilight plugin (capture-compat.js).
  if(req.url.indexOf('/capture/')===0){
   var credential=req.headers.authorization||'';
   if(credential!=='Bearer '+captureToken&&credential!=='Bearer '+token){reply(res,401,{error:'Unauthorized'});return;}
-  try{
-   if(req.method==='GET'&&req.url==='/capture/status'){reply(res,200,capture.status());return;}
-   if(req.method==='POST'&&req.url==='/capture/start'){reply(res,200,await capture.start());return;}
-   if(req.method==='POST'&&req.url==='/capture/stop'){reply(res,200,await capture.stop());return;}
-   if(req.method==='POST'&&(req.url==='/capture/server'||req.url==='/capture/hdr'||req.url==='/capture/hdr-auto')){
-    var input='';for await(var chunk of req){input+=chunk;if(input.length>2048){reply(res,413,{error:'Too large'});return;}}
-    reply(res,200,await (req.url==='/capture/hdr-auto'?capture.hdrAutomatic(JSON.parse(input).enabled):req.url==='/capture/hdr'?capture.hdr(JSON.parse(input).enabled,JSON.parse(input).profile):capture.server(JSON.parse(input).url)));return;
-   }
-   reply(res,404,{error:'Not found'});
-  }catch(e){reply(res,500,{error:String(e.message||e)});}return;
+  try{var cbody=req.method==='POST'?await readBody(req,2048,false):null;var out=await captureCompat.handle(req.method,req.url,cbody);if(out===null){reply(res,404,{error:'Not found'});return;}reply(res,200,out);}
+  catch(e){reply(res,e.status||500,{error:String(e.message||e)});}return;
  }
  if(req.method==='GET'&&req.url==='/health'){reply(res,200,{ready:true,root:platform.status().agent.connected});return;}
  var auth=req.headers.authorization||'';

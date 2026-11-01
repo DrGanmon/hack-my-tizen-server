@@ -57,7 +57,11 @@ function validateManifest(m){
 function validateUi(m,ui){
  if(!isObject(ui)||!Array.isArray(ui.sections)||ui.sections.length>12||JSON.stringify(ui).length>32768)fail('ui invalid');
  var known=Object.keys(m.settings||{}).concat(Object.keys(m.secrets||{})).concat(Object.keys(m.uploads||{}));
- return {live:ui.live!==false,sections:ui.sections.map(function(sec){
+ // Optional choices per setting (e.g. the pipelines of the connected Home Assistant), shown as a selection list.
+ var choices={};if(ui.choices!==undefined){if(!isObject(ui.choices))fail('ui choices');Object.keys(ui.choices).forEach(function(k){var list=ui.choices[k];
+  if(!m.settings||!m.settings[k]||!Array.isArray(list)||list.length>50||!list.every(function(o){return isObject(o)&&typeof o.value==='string'&&o.value.length<=100&&typeof o.label==='string'&&o.label.length<=80&&!/[<>]/.test(o.label);}))fail('ui choices '+k);
+  choices[k]=list.map(function(o){return {value:o.value,label:o.label};});});}
+ return {live:ui.live!==false,choices:choices,sections:ui.sections.map(function(sec){
   if(!isObject(sec)||typeof sec.title!=='string'||!sec.title||sec.title.length>60||/[<>]/.test(sec.title))fail('ui section title');
   if(!Array.isArray(sec.fields)||sec.fields.length>20||!sec.fields.every(function(f){return known.indexOf(f)>=0;}))fail('ui fields must be manifest settings or secrets');
   if(sec.widget!==undefined&&['rules'].indexOf(sec.widget)<0)fail('ui widget');
@@ -382,7 +386,8 @@ module.exports=function(opts){
  }
  function autoStart(intervalMs){if(timer)return;timer=setInterval(function(){tick().catch(function(){});},intervalMs||5000);setTimeout(function(){tick().catch(function(){});},1000);}
  function enabled(id){return !!(state.plugins[id]&&state.plugins[id].enabled&&manifest(id));}
- return {cleanupPrevious:cleanupPrevious,subscribe:subscribe,enabled:enabled,overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
+ function secretStored(id,name){var e=(loadSecrets()[id]||{})[name];return !!e;}
+ return {secretStored:secretStored,cleanupPrevious:cleanupPrevious,subscribe:subscribe,enabled:enabled,overlayCommand:overlayCommand,install:install,uninstall:uninstall,enable:enable,list:list,getSettings:getSettings,setSettings:setSettings,setSecret:setSecret,tick:tick,runtime:runtime,admin:admin,autoStart:autoStart,publish:publish,
   _tokens:tokens,_procs:procs};
 };
 module.exports.parsePackage=parsePackage;

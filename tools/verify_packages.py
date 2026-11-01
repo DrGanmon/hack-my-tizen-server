@@ -21,7 +21,7 @@ def main():
     assert secret('capture-token.txt').encode() in z.read('js/runner-config.js')
     assert not any(secret('control-token.txt').encode() in z.read(n) for n in z.namelist() if not n.endswith('/'))
    else:
-    assert all_settings['hyperhdr_url'].encode() in z.read('service/capture-controller.js')
+    assert b'captureCompat' in z.read('service/main.js'),'capture routes served by the ambilight plugin'
     for kind in ['control','capture']:assert z.read('service/'+kind+'-token.txt').decode().strip()==secret(kind+'-token.txt')
     manifest=ROOT/'.local/hdr-separated-lut/profile.json'
     if manifest.exists():
