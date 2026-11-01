@@ -77,10 +77,12 @@ Gebaut und signiert werden Pakete mit `tools/build_plugin.py`; der private Schl�
 
 ## Laufzeit-API (Plugin → Server), Basis `http://127.0.0.1:8097/hmt/v1`
 
-Beim Start übergibt der Server `HMT_SERVER`, `HMT_PLUGIN`, `HMT_PROCESS`, `HMT_DIR`, `HMT_SECRETS` und
-`HMT_TOKEN_FILE` (Datei mit einem zufälligen Prozess-Token, 0600, wird bei jedem Start neu erzeugt). Geheimnisse
-liest das Plugin selbst aus `HMT_SECRETS/<name>` (0600, SDK-Benutzer): Der Server läuft als anderer Benutzer und
-kann sie nach dem Speichern nicht mehr lesen, gibt sie also auch nie über eine API heraus. Alle Aufrufe tragen
+Beim Start übergibt der Server `HMT_ROOT` (hack-my-tizen-Ordner), `HMT_PLUGIN` und `HMT_PROCESS`; das
+Arbeitsverzeichnis ist der Plugin-Ordner. Das Prozess-Token liegt in `$HMT_ROOT/secrets/<plugin>/.token-<prozess>`
+(0600, bei jedem Start neu), Geheimnisse in `$HMT_ROOT/secrets/<plugin>/<name>` (0600, SDK-Benutzer). Der Server läuft
+als anderer Benutzer und kann Geheimnisse nach dem Speichern nicht mehr lesen, gibt sie also nie über eine API heraus.
+Die Befehle bleiben kurz und ohne Skriptdateien: Die Firmware begrenzt SDK-Befehlszeilen (~430 Zeichen) und führt nur
+signierte Skriptdateien aus (UEP). Alle Aufrufe tragen
 `Authorization: Bearer <Prozess-Token>`; ein Token gilt nur für sein Plugin.
 
 | Methode | Pfad | Zweck |

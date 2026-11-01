@@ -31,7 +31,9 @@ static class OverlayCore {
  }
  static int Run(){
   server=Environment.GetEnvironmentVariable("HMT_SERVER")??"http://127.0.0.1:8097";
-  token=File.ReadAllText(Environment.GetEnvironmentVariable("HMT_TOKEN_FILE")??throw new Exception("HMT_TOKEN_FILE missing")).Trim();
+  // Token file as documented: $HMT_ROOT/secrets/<plugin>/.token-<process> (0600, written by the server at start).
+  string root=Environment.GetEnvironmentVariable("HMT_ROOT")??throw new Exception("HMT_ROOT missing"),plugin=Environment.GetEnvironmentVariable("HMT_PLUGIN")??"overlay",process=Environment.GetEnvironmentVariable("HMT_PROCESS")??"overlay";
+  token=File.ReadAllText(Path.Combine(root,"secrets",plugin,".token-"+process)).Trim();
   GuidedOverlay.Quiet=true;
   return GuidedOverlay.Run(_=>{
    var reg=Call(HttpMethod.Post,"/hmt/v1/register",new{pid=System.Diagnostics.Process.GetCurrentProcess().Id,version="1.0.0",capabilities=new[]{"state","card","panel"}}).GetAwaiter().GetResult();

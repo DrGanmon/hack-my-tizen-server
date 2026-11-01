@@ -108,9 +108,9 @@ module.exports=function(opts){
   var ready=waiters;waiters=[];ready.forEach(function(w){w();});return e;
  }
  function eventsFor(id,since){return events.filter(function(e){return e.seq>since&&e.source!==id&&(e.target===null||e.target===id);});}
- // The firmware limits SDK command lines to roughly 430 characters: longer scripts are written to a file (no secrets
- // in it) and only "sh <file>" is passed.
- async function sdk(script){var f=path.join(runDir,'cmd-'+crypto.randomBytes(6).toString('hex')+'.sh');fs.writeFileSync(f,script+'\n',{mode:0o644});try{return await runSDK('sh '+quote(f)+'; rm -f '+quote(f));}finally{try{fs.unlinkSync(f);}catch(e){}}}
+ // The firmware limits SDK command lines to roughly 430 characters and only runs signed script files (UEP), so
+ // commands stay short: they work relative to the hack-my-tizen directory.
+ function inRoot(cmd){return 'cd '+quote(root)+' && '+cmd;}
  // ---- Settings and secrets ----
  function getSettings(id){var m=manifest(id);if(!m)fail('plugin not installed');var cur={};try{cur=JSON.parse(fs.readFileSync(path.join(settingsDir,id+'.json'),'utf8'));}catch(e){}
   var out=defaults(m.settings);Object.keys(cur).forEach(function(k){if(m.settings&&m.settings[k])try{out[k]=coerce(m.settings[k],cur[k]);}catch(e){}});return out;}
@@ -122,8 +122,8 @@ module.exports=function(opts){
   var m=manifest(id);if(!m)fail('plugin not installed');var s=m.secrets&&m.secrets[name];if(!s)fail('unknown secret '+name);
   if(typeof value!=='string'||value.length<1||value.length>1024||/[\u0000-\u001f]/.test(value)||(s.pattern&&!new RegExp(s.pattern).test(value)))fail('secret '+name+' invalid');
   var handover=path.join(runDir,'secret-'+crypto.randomBytes(8).toString('hex'));fs.writeFileSync(handover,value,{mode:0o644});
-  var dir=path.join(secretsDir,id),target=path.join(dir,name),out;
-  try{out=await sdk('umask 077; mkdir -p '+quote(dir)+' && cp '+quote(handover)+' '+quote(target+'.tmp')+' && mv -f '+quote(target+'.tmp')+' '+quote(target)+' && echo HMT_SECRET_STORED; rm -f '+quote(handover));}
+  var h='run/'+path.basename(handover),t='secrets/'+id+'/'+name,out;
+  try{out=await runSDK(inRoot('umask 077&&mkdir -p secrets/'+id+'&&cp '+h+' '+t+'.tmp&&mv -f '+t+'.tmp '+t+'&&echo HMT_SECRET_STORED;rm -f '+h));}
   finally{try{fs.unlinkSync(handover);}catch(e){}}
   if(String(out).indexOf('HMT_SECRET_STORED')<0)fail('secret not stored');
   state.plugins[id]=state.plugins[id]||{};state.plugins[id].secrets=Object.assign({},state.plugins[id].secrets,{[name]:new Date(now()).toISOString()});saveState();
@@ -132,13 +132,15 @@ module.exports=function(opts){
  // ---- Processes ----
  async function startProcess(id,p){
   var k=key(id,p.name),token=crypto.randomBytes(24).toString('hex'),coreEntry=core.filter(function(c){return c.id===id;})[0],dir=coreEntry?coreEntry.dir:path.join(pluginsDir,id);
-  var tokenFile=path.join(secretsDir,id,'.token-'+p.name),handover=path.join(runDir,'token-'+crypto.randomBytes(8).toString('hex')),log=path.join(runDir,id+'-'+p.name+'.log');
+  var handover=path.join(runDir,'token-'+crypto.randomBytes(8).toString('hex')),h='run/'+path.basename(handover);
   fs.writeFileSync(handover,token,{mode:0o644});
-  var program=p.run[0]==='dotnet'?'/usr/bin/dotnet':quote(path.join(dir,p.run[0]));
-  var args=p.run.slice(1).map(function(a){return /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_.-]+)+$/.test(a)&&fs.existsSync(path.join(dir,a))?quote(path.join(dir,a)):quote(a);}).join(' ');
-  var env='HMT_SERVER='+quote(server)+' HMT_PLUGIN='+id+' HMT_PROCESS='+p.name+' HMT_DIR='+quote(dir)+' HMT_SECRETS='+quote(path.join(secretsDir,id))+' HMT_TOKEN_FILE='+quote(tokenFile);
+  // Environment: HMT_ROOT, HMT_PLUGIN, HMT_PROCESS; the working directory is the plugin directory. The token is at
+  // $HMT_ROOT/secrets/<plugin>/.token-<process>, secrets at $HMT_ROOT/secrets/<plugin>/<name> (both 0600).
+  var program=p.run[0]==='dotnet'?'/usr/bin/dotnet':'./'+p.run[0],args=p.run.slice(1).map(quote).join(' '),rel=coreEntry?path.relative(root,dir):'plugins/'+id;
   var out;
-  try{out=await sdk('umask 077; mkdir -p '+quote(path.join(secretsDir,id))+' && cp '+quote(handover)+' '+quote(tokenFile)+'; rm -f '+quote(handover)+'; umask 022; cd '+quote(dir)+' && '+env+' setsid '+program+(args?' '+args:'')+' </dev/null >'+quote(log)+' 2>&1 & echo HMT_PID=$!');}
+  // Two short calls (command length limit): hand over the token, then start the process.
+  try{await runSDK(inRoot('umask 077&&mkdir -p secrets/'+id+'&&cp '+h+' secrets/'+id+'/.token-'+p.name+';rm -f '+h));
+   out=await runSDK('cd '+quote(path.join(root,rel))+'&&HMT_ROOT='+quote(root)+' HMT_PLUGIN='+id+' HMT_PROCESS='+p.name+' setsid '+program+(args?' '+args:'')+' </dev/null >../../run/'+id+'-'+p.name+'.log 2>&1 & echo HMT_PID=$!');}
   finally{try{fs.unlinkSync(handover);}catch(e){}}
   var m=/HMT_PID=([0-9]+)/.exec(String(out));if(!m)throw Error('process '+k+' did not start: '+String(out).slice(-300));
   Object.keys(tokens).forEach(function(t){if(tokens[t].key===k)delete tokens[t];});tokens[token]={id:id,name:p.name,key:k,core:!!coreEntry};
@@ -196,7 +198,7 @@ module.exports=function(opts){
   var dependents=Object.keys(state.plugins).filter(function(o){var m=manifest(o);return o!==id&&m&&(m.depends||[]).indexOf(id)>=0&&state.plugins[o].enabled;});
   if(dependents.length)fail('needed by '+dependents.join(','));
   await stopPlugin(id);try{removeTree(path.join(pluginsDir,id));}catch(e){}
-  try{await sdk('rm -rf '+quote(path.join(secretsDir,id)));}catch(e){}
+  try{await runSDK(inRoot('rm -rf secrets/'+id));}catch(e){}
   try{fs.unlinkSync(path.join(settingsDir,id+'.json'));}catch(e){}
   delete state.plugins[id];saveState();publish('core','plugin.removed',{id:id});return {removed:id};
  }
