@@ -88,7 +88,9 @@ module.exports=function(runSDK,launchApp){
   return JSON.parse(line.slice(13));
  }
  async function restart(){if(!config.enabled)return status();await stop(false);await wait(1500);return await start(false);}
- async function updateSettings(body){settings=validSettings(body);fs.writeFileSync(settingsFile,JSON.stringify(settings),{mode:0o644});return status();}
+ // Fields missing in a request keep their stored value: an older, still open setup page must not wipe newer
+ // settings such as the notification rules.
+ async function updateSettings(body){settings=validSettings(Object.assign({},settings,body));fs.writeFileSync(settingsFile,JSON.stringify(settings),{mode:0o644});return status();}
  function autoStart(){
   if(monitorStarted)return;monitorStarted=true;event('monitor-started','Voice service supervision enabled');
   function schedule(ms){auto.nextRetryMs=ms;setTimeout(tick,ms);}
