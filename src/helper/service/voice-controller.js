@@ -27,7 +27,7 @@ module.exports=function(runSDK,launchApp){
   return {duck:s.duck,duck_ratio:Math.round(ratio*100)/100,follow_up:follow,answer_volume:Math.round(volume*100)/100,doorbell_enabled:bell,doorbell_event:ev,doorbell_camera:cam,doorbell_seconds:seconds,doorbell_mjpeg:mjpeg,notifications:validNotifications(s.notifications)};
  }
  // Notification rules (shown as cards on the TV): entity, target state or "attr:<name>", title, text, symbol, seconds.
- var ICONS=['info','lock','unlock','fish','washer','dryer','dishwasher','oven','bell'];
+ var ICONS=['info','lock','unlock','fish','washer','dryer','dishwasher','oven','bell','alarm','warning','water','package','vacuum','door','trash'];
  function validNotifications(list){
   if(list===undefined)return [];if(!Array.isArray(list)||list.length>30)throw Error('At most 30 notification rules');
   return list.map(function(r,i){
