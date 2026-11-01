@@ -142,7 +142,7 @@ module.exports=function(opts){
   var program=p.run[0]==='dotnet'?'/usr/bin/dotnet':'./'+p.run[0],args=p.run.slice(1).map(quote).join(' '),rel=coreEntry?path.relative(root,dir):'plugins/'+id;
   var out;
   // Two short calls (command length limit): hand over the token, then start the process.
-  try{await runSDK(inRoot('umask 077&&mkdir -p secrets/'+id+'&&cp '+h+' secrets/'+id+'/.token-'+p.name+';rm -f '+h));
+  try{await runSDK(inRoot('umask 077&&mkdir -p secrets/'+id+' data/'+id+'&&cp '+h+' secrets/'+id+'/.token-'+p.name+';rm -f '+h));
    out=await runSDK('cd '+quote(path.join(root,rel))+'&&HMT_ROOT='+quote(root)+' HMT_PLUGIN='+id+' HMT_PROCESS='+p.name+' setsid '+program+(args?' '+args:'')+' </dev/null >../../run/'+id+'-'+p.name+'.log 2>&1 & echo HMT_PID=$!');}
   finally{try{fs.unlinkSync(handover);}catch(e){}}
   var m=/HMT_PID=([0-9]+)/.exec(String(out));if(!m)throw Error('process '+k+' did not start: '+String(out).slice(-300));
@@ -242,8 +242,8 @@ module.exports=function(opts){
  async function runtime(req,url,body){
   var who=caller(req);if(!who){var e=new Error('Unauthorized');e.status=401;throw e;}
   var r=procs[who.key];
-  if(req.method==='POST'&&url==='/hmt/v1/register'){if(!isObject(body))fail('body');r.registered=now();r.heartbeat=now();r.failures=0;r.version=String(body.version||'').slice(0,20);r.capabilities=Array.isArray(body.capabilities)?body.capabilities.slice(0,16).map(String):[];publish(who.id,who.id+'.registered',{process:who.name});return who.core?{ok:true,core:who.id,since:seq,overlaySince:overlaySeq}:{ok:true,plugin:who.id,process:who.name,settings:getSettings(who.id),since:seq};}
-  if(req.method==='POST'&&url==='/hmt/v1/heartbeat'){var s=JSON.stringify(body&&body.status!==undefined?body.status:null);if(s.length>4096)fail('status too large');r.heartbeat=now();r.status=JSON.parse(s);return {ok:true};}
+  if(req.method==='POST'&&url==='/hmt/v1/register'){if(!isObject(body))fail('body');r.registered=now();r.heartbeat=now();r.version=String(body.version||'').slice(0,20);r.capabilities=Array.isArray(body.capabilities)?body.capabilities.slice(0,16).map(String):[];publish(who.id,who.id+'.registered',{process:who.name});return who.core?{ok:true,core:who.id,since:seq,overlaySince:overlaySeq}:{ok:true,plugin:who.id,process:who.name,settings:getSettings(who.id),since:seq};}
+  if(req.method==='POST'&&url==='/hmt/v1/heartbeat'){var s=JSON.stringify(body&&body.status!==undefined?body.status:null);if(s.length>4096)fail('status too large');r.heartbeat=now();r.failures=0;r.status=JSON.parse(s);return {ok:true};}
   // Overlay core: long-poll for the commands plugins queued.
   var oc=/^\/hmt\/v1\/core\/overlay\/commands\?since=([0-9]{1,12})(?:&wait=([0-9]{1,2}))?$/.exec(url);
   if(req.method==='GET'&&oc){if(!who.core||who.id!=='overlay'){var f=new Error('Forbidden');f.status=403;throw f;}

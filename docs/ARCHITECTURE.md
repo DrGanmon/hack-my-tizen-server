@@ -79,7 +79,8 @@ Gebaut und signiert werden Pakete mit `tools/build_plugin.py`; der private Schl�
 
 Beim Start 체bergibt der Server `HMT_ROOT` (hack-my-tizen-Ordner), `HMT_PLUGIN` und `HMT_PROCESS`; das
 Arbeitsverzeichnis ist der Plugin-Ordner. Das Prozess-Token liegt in `$HMT_ROOT/secrets/<plugin>/.token-<prozess>`
-(0600, bei jedem Start neu), Geheimnisse in `$HMT_ROOT/secrets/<plugin>/<name>` (0600, SDK-Benutzer). Der Server l채uft
+(0600, bei jedem Start neu), Geheimnisse in `$HMT_ROOT/secrets/<plugin>/<name>` (0600, SDK-Benutzer). Eigene Daten legt ein Plugin in
+`$HMT_ROOT/data/<plugin>/` ab (vom Server angelegt, SDK-Benutzer, 0700); der Plugin-Ordner selbst ist schreibgesch체tzt. Der Server l채uft
 als anderer Benutzer und kann Geheimnisse nach dem Speichern nicht mehr lesen, gibt sie also nie 체ber eine API heraus.
 Die Befehle bleiben kurz und ohne Skriptdateien: Die Firmware begrenzt SDK-Befehlszeilen (~430 Zeichen) und f체hrt nur
 signierte Skriptdateien aus (UEP). Alle Aufrufe tragen
