@@ -112,6 +112,24 @@ geprüften Befehle per `GET /hmt/v1/core/overlay/commands?since=<n>&wait=<s>`; d
 Kern-Token erlaubt, Plugin-Routen umgekehrt nicht. Befehle (einschließlich Zugangsdaten eines Panels) liegen höchstens
 60 s im Speicher des Servers und werden nirgends geschrieben.
 
+**Anmeldung mit UI und Webhook:** `POST /hmt/v1/register` nimmt zusätzlich `ui` und `webhook` an. `ui` beschreibt die
+Einstellungsseite des Plugins (`{"sections":[{"title","fields":[Einstellungs- oder Geheimnisnamen],"widget":"rules"?,"hint"?}],"live":true}`);
+die Werte prüft der Server weiter gegen das signierte Manifest-Schema. `webhook` ist eine lokale Adresse
+(`http://127.0.0.1:<port>/<pfad>`), an die der Server Ereignisse (z. B. `settings.changed`, `secrets.changed`, `action`)
+mit `Authorization: Bearer <Prozess-Token>` schickt; ohne Webhook holt das Plugin sie per Long-Poll. Gemeinsame
+Client-Klasse für C#-Plugins: `src/plugins/common/HmtClient.cs`.
+
+## Weboberfläche
+
+`GET /hmt` liefert die Einstellungsseite (statisch, ohne Geheimnisse): ein Tab für den Kern (Kernprozesse, Plugin
+installieren, Zugriffsprotokoll, Overlay-Test, Live-Protokoll) und je ein Tab pro installiertem Plugin mit
+Kippschalter (aktivieren/deaktivieren), Status, Einstellungen nach der registrierten UI-Beschreibung (sonst alle
+Manifest-Felder), Geheimnissen (nur setzen), Aktionen und einer Live-Ansicht. Die Live-Ansicht ist ein WebSocket
+`/plugins/<id>/live` (bzw. `/plugins/core/live`), den der Server durchreicht: Ereignisse des Plugins und die letzten
+Zeilen seiner Prozessprotokolle. Der TV-Schlüssel wird als Subprotokoll `hmt.<schlüssel>` übergeben. Das Widget
+`rules` bearbeitet Benachrichtigungsregeln und kann sie als JSON exportieren und importieren
+(`{"notifications":[…]}`).
+
 ## Verwaltungs-API (Browser/Werkzeuge → Server, TV-Schlüssel)
 
 | Methode | Pfad | Zweck |
