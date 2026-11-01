@@ -37,9 +37,9 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  assert.deepEqual(await p.admin({method:'POST'},'/plugins/demo/settings',{fps:30}),{fps:30,url:'',on:true,mode:'a',rules:null});
  assert.equal((await p.admin({method:'POST'},'/plugins/demo/settings',{mode:'b'})).fps,30,'missing fields keep their value');
  for(const bad of [{fps:61},{fps:'x'},{url:'http://x'},{on:'yes'},{mode:'c'},{rules:'x'.repeat(300)},{unknown:1}])await assert.rejects(p.admin({method:'POST'},'/plugins/demo/settings',bad));
- // Secrets: stored 0600, never in a command line, never returned.
+ // Secrets: only in the server's 0600 store, never in a command line or an SDK-readable file, never listed.
  const secret='Abcdef123456';await p.admin({method:'POST'},'/plugins/demo/secrets',{name:'token',value:secret});
- assert(scripts.every(s=>s.indexOf(secret)<0));assert.equal(fs.readFileSync(path.join(dir,'secrets/demo/token'),'utf8'),secret);assert.equal(fs.statSync(path.join(dir,'secrets/demo/token')).mode&0o777,0o600);
+ assert(scripts.every(s=>s.indexOf(secret)<0));const storeFile=path.join(dir,'.secrets-test.json');assert.equal(JSON.parse(fs.readFileSync(storeFile,'utf8')).demo.token.value,secret);assert.equal(fs.statSync(storeFile).mode&0o777,0o600);assert(!fs.existsSync(path.join(dir,'secrets/demo/token')));
  assert(JSON.stringify(p.list()).indexOf(secret)<0&&p.list()[0].secrets[0].stored);
  await assert.rejects(p.admin({method:'POST'},'/plugins/demo/secrets',{name:'token',value:'bad value!'}));
  // Supervisor starts the enabled plugin; the process gets its token file and environment.
@@ -71,13 +71,27 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  // Dependencies and apps: a plugin reads its dependency's settings, installs and launches only its declared app.
  const installs=[],launches=[];
  const r=core({dir:path.join(dir,'third'),publicKey:keys.publicKey,runSDK,now:()=>clock,installApp:async(pkg,file)=>{installs.push([pkg,path.basename(file)]);return 'app_id[x] install completed';},launchApp:async id=>{launches.push(id);}});
- const base={...demo,id:'base',processes:[],secrets:{}};const user={...demo,id:'user',depends:['base'],processes:[{name:'main',run:['bin/run.sh'],restart:'always'}],apps:[{tpk:'app/x.tpk',id:'org.example.x.Probe',package:'org.example.x',launch:'never'}]};
+ const base={...demo,id:'base',processes:[]};const user={...demo,id:'user',depends:['base'],processes:[{name:'main',run:['bin/run.sh'],restart:'always'}],apps:[{tpk:'app/x.tpk',id:'org.example.x.Probe',package:'org.example.x',launch:'never'}]};
  await r.install(pack(base,[]));await r.install(pack(user,[...files,{path:'app/x.tpk',data:Buffer.from('tpk')}]));assert.deepEqual(installs,[['org.example.x','x.tpk']]);
  await r.enable('base',true);await r.setSettings('base',{fps:42});await r.enable('user',true);await r.tick();
  const utoken=fs.readFileSync(path.join(dir,'third/secrets/user/.token-main'),'utf8'),ureq=m=>({method:m,headers:{authorization:'Bearer '+utoken}});
  assert.equal((await r.runtime(ureq('GET'),'/hmt/v1/settings/base')).fps,42);await assert.rejects(r.runtime(ureq('GET'),'/hmt/v1/settings/demo'),/Forbidden/);
  assert.deepEqual(await r.runtime(ureq('POST'),'/hmt/v1/apps/launch',{id:'org.example.x.Probe'}),{launched:'org.example.x.Probe'});await assert.rejects(r.runtime(ureq('POST'),'/hmt/v1/apps/launch',{id:'com.samsung.tv.cobalt-yt'}),/not declared/);
  assert.deepEqual(launches,['org.example.x.Probe']);await assert.rejects(r.uninstall('base'),/needed by user/);
+ // Secret broker: the owner stores its secret, a granted dependent reads it, others are denied, accesses are audited.
+ await r.install(pack({...base,version:'1.0.1',processes:[{name:'main',run:['bin/run.sh'],restart:'never'}]},files));await r.tick();
+ const btoken=fs.readFileSync(path.join(dir,'third/secrets/base/.token-main'),'utf8'),breq=m=>({method:m,headers:{authorization:'Bearer '+btoken}});
+ assert.deepEqual(await r.runtime(breq('POST'),'/hmt/v1/secrets/token',{value:'Base12345678'}),{stored:true,name:'token'});
+ await assert.rejects(r.runtime(ureq('GET'),'/hmt/v1/secrets/base/token'),/Forbidden/,'not granted');
+ await r.install(pack({...user,version:'1.0.1',uses_secrets:['base/token']},[...files,{path:'app/x.tpk',data:Buffer.from('tpk')}]));await r.enable('user',true);await r.tick();
+ const u2=fs.readFileSync(path.join(dir,'third/secrets/user/.token-main'),'utf8'),u2req=m=>({method:m,headers:{authorization:'Bearer '+u2}});
+ assert.equal((await r.runtime(u2req('GET'),'/hmt/v1/secrets/base/token')).value,'Base12345678');
+ const ev=r.runtime(u2req('GET'),'/hmt/v1/events?since='+(await r.runtime(u2req('POST'),'/hmt/v1/register',{})).since+'&wait=5');
+ await r.admin({method:'POST'},'/plugins/base/secrets',{name:'token',value:'Rotated12345'});assert((await ev).events.some(e=>e.type==='secrets.changed'&&e.data.owner==='base'),'grantee told about rotation');
+ assert.throws(()=>core.validateManifest({...user,uses_secrets:['other/token']}),/uses_secrets/);
+ const auditLog=(await r.admin({method:'GET'},'/plugins/audit')).secretAccess;assert(auditLog.some(a=>a.action==='denied')&&auditLog.some(a=>a.plugin==='user'&&a.action==='read')&&JSON.stringify(auditLog).indexOf('Base12345678')<0);
+ assert.equal(fs.statSync(path.join(dir,'third/.secrets-test.json')).mode&0o777,0o600);
+ await r.enable('base',false);
  await r.enable('user',false);
  // Overlay core: a server-owned process registers as core, receives validated commands queued by plugins.
  const coreDir=path.join(dir,'core-overlay');fs.mkdirSync(coreDir,{recursive:true});fs.writeFileSync(path.join(coreDir,'core.sh'),'#!/bin/sh\nsleep 30\n',{mode:0o755});
@@ -96,5 +110,5 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  assert.equal(q.list().length,0);assert.equal((await q.admin({method:'GET'},'/plugins')).core[0].id,'overlay');
  await runSDK('kill '+q._procs['overlay/overlay'].pid+' 2>/dev/null; true');
  fs.rmSync(dir,{recursive:true,force:true});
- console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall, overlay core with validated command queue, dependency settings, declared apps.');
+ console.log('PASS plugin core: signed packages (python builder), manifest/path checks, settings merge, 0600 secrets, supervisor with token and heartbeat restart, runtime/admin API, uninstall, overlay core with validated command queue, dependency settings, declared apps, secret broker with grants, rotation and audit.');
 })().catch(e=>{console.error(e);fs.rmSync(dir,{recursive:true,force:true});process.exitCode=1;});

@@ -41,6 +41,7 @@ function validateManifest(m){
  Object.keys(settings).forEach(function(k){validateField(k,settings[k]);});
  var secrets=m.secrets||{};if(!isObject(secrets)||Object.keys(secrets).length>8)fail('manifest secrets invalid');
  Object.keys(secrets).forEach(function(k){var s=secrets[k];if(!NAME_RE.test(k)||!isObject(s)||(s.pattern!==undefined&&typeof s.pattern!=='string'))fail('secret '+k+' invalid');if(s.pattern)try{new RegExp(s.pattern);}catch(e){fail('secret '+k+': pattern');}});
+ var uses=m.uses_secrets||[];if(!Array.isArray(uses)||uses.length>8||!uses.every(function(u){return typeof u==='string'&&/^[a-z][a-z0-9-]{1,31}\/[a-z][a-z0-9_-]{0,31}$/.test(u)&&(m.depends||[]).indexOf(u.split('/')[0])>=0;}))fail('manifest uses_secrets invalid (owner must be a dependency)');
  var actions=m.actions||[];if(!Array.isArray(actions)||actions.length>16||!actions.every(function(a){return NAME_RE.test(a);}))fail('manifest actions invalid');
  return m;
 }
@@ -120,18 +121,24 @@ module.exports=function(opts){
   var out=defaults(m.settings);Object.keys(cur).forEach(function(k){if(m.settings&&m.settings[k])try{out[k]=coerce(m.settings[k],cur[k]);}catch(e){}});return out;}
  function setSettings(id,body){var m=manifest(id);if(!m)fail('plugin not installed');var merged=mergeSettings(m.settings,getSettings(id),body);
   fs.writeFileSync(path.join(settingsDir,id+'.json'),JSON.stringify(merged),{mode:0o644});publish('core','settings.changed',merged,id);return merged;}
- // Secrets: handed over to the SDK user, who copies them into a 0600 file the plugin reads itself. The value never
- // appears in a command line and this server cannot read it back.
- async function setSecret(id,name,value){
+ // Secret broker: secrets live only in the server's private store (owner user, 0600, not readable by the SDK user the
+ // plugins run as). A plugin stores its own declared secrets and reads its own or those its manifest lists in
+ // uses_secrets (owner/name of a dependency). Values never reach SDK-readable files; every access is audited.
+ var secretFile=opts.secretFile||path.join(root,'.secrets-test.json'),audit=[];
+ function loadSecrets(){try{return JSON.parse(fs.readFileSync(secretFile,'utf8'));}catch(e){return {};}}
+ function saveSecrets(store){fs.mkdirSync(path.dirname(secretFile),{recursive:true,mode:0o700});fs.writeFileSync(secretFile+'.tmp',JSON.stringify(store),{mode:0o600});fs.chmodSync(secretFile+'.tmp',0o600);fs.renameSync(secretFile+'.tmp',secretFile);}
+ function record(plugin,owner,name,action){audit.push({time:new Date(now()).toISOString(),plugin:plugin,secret:owner+'/'+name,action:action});if(audit.length>100)audit.shift();}
+ function users(owner,name){return Object.keys(state.plugins).filter(function(o){var m=manifest(o);return o===owner||m&&(m.uses_secrets||[]).indexOf(owner+'/'+name)>=0;});}
+ function setSecret(id,name,value,by){
   var m=manifest(id);if(!m)fail('plugin not installed');var s=m.secrets&&m.secrets[name];if(!s)fail('unknown secret '+name);
   if(typeof value!=='string'||value.length<1||value.length>1024||/[\u0000-\u001f]/.test(value)||(s.pattern&&!new RegExp(s.pattern).test(value)))fail('secret '+name+' invalid');
-  var handover=path.join(runDir,'secret-'+crypto.randomBytes(8).toString('hex'));fs.writeFileSync(handover,value,{mode:0o644});
-  var h='run/'+path.basename(handover),t='secrets/'+id+'/'+name,out;
-  try{out=await runSDK(inRoot('umask 077&&mkdir -p secrets/'+id+'&&cp '+h+' '+t+'.tmp&&mv -f '+t+'.tmp '+t+'&&echo HMT_SECRET_STORED;rm -f '+h));}
-  finally{try{fs.unlinkSync(handover);}catch(e){}}
-  if(String(out).indexOf('HMT_SECRET_STORED')<0)fail('secret not stored');
-  state.plugins[id]=state.plugins[id]||{};state.plugins[id].secrets=Object.assign({},state.plugins[id].secrets,{[name]:new Date(now()).toISOString()});saveState();
-  publish('core','secrets.changed',{name:name},id);return {stored:true,name:name};
+  var store=loadSecrets();store[id]=store[id]||{};store[id][name]={value:value,updated:new Date(now()).toISOString()};saveSecrets(store);record(by||'admin',id,name,'set');
+  users(id,name).forEach(function(u){publish('core','secrets.changed',{owner:id,name:name},u);});return {stored:true,name:name};
+ }
+ function getSecret(who,owner,name){
+  var m=manifest(owner),own=manifest(who);if(!m||!own||!(m.secrets&&m.secrets[name]))fail('unknown secret');
+  if(who!==owner&&(own.uses_secrets||[]).indexOf(owner+'/'+name)<0){record(who,owner,name,'denied');var f=new Error('Forbidden');f.status=403;throw f;}
+  var e=(loadSecrets()[owner]||{})[name];record(who,owner,name,e?'read':'missing');if(!e){var n=new Error('not set');n.status=404;throw n;}return {value:e.value,updated:e.updated};
  }
  // ---- Processes ----
  async function startProcess(id,p){
@@ -205,15 +212,17 @@ module.exports=function(opts){
   if(dependents.length)fail('needed by '+dependents.join(','));
   await stopPlugin(id);try{removeTree(path.join(pluginsDir,id));}catch(e){}
   try{await runSDK(inRoot('rm -rf secrets/'+id));}catch(e){}
+  var st=loadSecrets();if(st[id]){delete st[id];saveSecrets(st);}
   try{fs.unlinkSync(path.join(settingsDir,id+'.json'));}catch(e){}
   delete state.plugins[id];saveState();publish('core','plugin.removed',{id:id});return {removed:id};
  }
  async function enable(id,on){if(!state.plugins[id]||!manifest(id))fail('plugin not installed');state.plugins[id].enabled=!!on;saveState();if(!on)await stopPlugin(id);else tick();return list().filter(function(p){return p.id===id;})[0];}
  function list(){
+  var store=loadSecrets();
   return Object.keys(state.plugins).sort().map(function(id){
    var m=manifest(id)||{},info=state.plugins[id];
    return {id:id,name:m.name||id,version:m.version||info.version,enabled:!!info.enabled,blocked:info.blocked||null,depends:m.depends||[],actions:m.actions||[],
-    settings:m.settings||{},secrets:Object.keys(m.secrets||{}).map(function(n){return {name:n,label:(m.secrets[n].label||n),stored:!!(info.secrets&&info.secrets[n])};}),
+    settings:m.settings||{},secrets:Object.keys(m.secrets||{}).map(function(n){var e=(store[id]||{})[n];return {name:n,label:(m.secrets[n].label||n),stored:!!e,updated:e?e.updated:null};}),uses_secrets:m.uses_secrets||[],
     processes:(m.processes||[]).map(function(p){var r=procs[key(id,p.name)]||{};return {name:p.name,pid:r.pid||null,running:!!(r.pid&&alive(r.pid)),registered:r.registered?new Date(r.registered).toISOString():null,heartbeat:r.heartbeat?new Date(r.heartbeat).toISOString():null,status:r.status||null,failures:r.failures||0,error:r.error||null};})};
   });
  }
@@ -258,6 +267,11 @@ module.exports=function(opts){
   // Settings of a plugin this one depends on (e.g. voice reads the Home Assistant address of homeassistant).
   var ds=/^\/hmt\/v1\/settings\/([a-z][a-z0-9-]{1,31})$/.exec(url);
   if(req.method==='GET'&&ds){var own=manifest(who.id);if(!own||(own.depends||[]).indexOf(ds[1])<0){var f3=new Error('Forbidden');f3.status=403;throw f3;}return getSettings(ds[1]);}
+  // Secrets: store an own declared secret, read an own or granted one (value only in the plugin's memory).
+  var so=/^\/hmt\/v1\/secrets\/([a-z][a-z0-9_-]{0,31})$/.exec(url);
+  if(req.method==='POST'&&so){if(!isObject(body))fail('body');return setSecret(who.id,so[1],body.value,who.id);}
+  var sg=/^\/hmt\/v1\/secrets\/([a-z][a-z0-9-]{1,31})\/([a-z][a-z0-9_-]{0,31})$/.exec(url);
+  if(req.method==='GET'&&sg)return getSecret(who.id,sg[1],sg[2]);
   // Launch an app the plugin declares (e.g. the wake word app after it stopped).
   if(req.method==='POST'&&url==='/hmt/v1/apps/launch'){var man2=manifest(who.id),app=isObject(body)&&(man2.apps||[]).filter(function(a){return a.id===body.id;})[0];if(!app||!launchApp)fail('app not declared');await launchApp(app.id);publish(who.id,who.id+'.app-launched',{id:app.id});return {launched:app.id};}
   if(req.method==='POST'&&url==='/hmt/v1/events'){if(!isObject(body)||typeof body.type!=='string'||body.type.indexOf(who.id+'.')!==0||body.type.length>64)fail('event type must start with the plugin id');var d=JSON.stringify(body.data===undefined?null:body.data);if(d.length>8192)fail('event too large');return publish(who.id,body.type,JSON.parse(d),null);}
@@ -271,6 +285,7 @@ module.exports=function(opts){
  }
  // ---- HTTP: admin API (/plugins*, TV key checked by the caller) ----
  async function admin(req,url,body){
+  if(req.method==='GET'&&url==='/plugins/audit')return {secretAccess:audit.slice().reverse()};
   if(req.method==='GET'&&url==='/plugins')return {plugins:list(),api:API,core:core.map(function(c){var r=procs[key(c.id,c.id)]||{};return {id:c.id,pid:r.pid||null,running:!!(r.pid&&alive(r.pid)),registered:r.registered?new Date(r.registered).toISOString():null,heartbeat:r.heartbeat?new Date(r.heartbeat).toISOString():null,failures:r.failures||0,error:r.error||null};})};
   // Overlay test from the setup page or tools (TV key): same validation as for plugins.
   var ot=/^\/overlay\/(state|card|panel)$/.exec(url);if(req.method==='POST'&&ot)return overlayCommand(ot[1],body,'core');
@@ -282,7 +297,7 @@ module.exports=function(opts){
   if(req.method==='POST'&&what==='disable')return await enable(id,false);
   if(what==='settings'&&req.method==='GET')return getSettings(id);
   if(what==='settings'&&req.method==='POST')return setSettings(id,body);
-  if(what==='secrets'&&req.method==='POST'){if(!isObject(body))fail('body');return await setSecret(id,String(body.name||''),body.value);}
+  if(what==='secrets'&&req.method==='POST'){if(!isObject(body))fail('body');return setSecret(id,String(body.name||''),body.value,'admin');}
   if(req.method==='POST'&&m[4]){var man=manifest(id);if(!man||(man.actions||[]).indexOf(m[4])<0)fail('unknown action');return publish('core','action',{name:m[4],data:isObject(body)?body:null},id);}
   var e3=new Error('Not found');e3.status=404;throw e3;
  }

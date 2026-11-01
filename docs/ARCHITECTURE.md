@@ -65,6 +65,7 @@ Gebaut und signiert werden Pakete mit `tools/build_plugin.py`; der private Schl�
     "rules":{"type": "json", "maxBytes": 16384, "label": "Regeln"}
   },
   "secrets": {"token": {"label": "Home-Assistant-Token", "pattern": "^[A-Za-z0-9._-]{20,512}$"}},
+  "uses_secrets": ["homeassistant/token"],
   "actions": ["test-card"]
 }
 ```
@@ -79,11 +80,20 @@ Gebaut und signiert werden Pakete mit `tools/build_plugin.py`; der private Schl�
 
 Beim Start übergibt der Server `HMT_ROOT` (hack-my-tizen-Ordner), `HMT_PLUGIN` und `HMT_PROCESS`; das
 Arbeitsverzeichnis ist der Plugin-Ordner. Das Prozess-Token liegt in `$HMT_ROOT/secrets/<plugin>/.token-<prozess>`
-(0600, bei jedem Start neu), Geheimnisse in `$HMT_ROOT/secrets/<plugin>/<name>` (0600, SDK-Benutzer). Eigene Daten legt ein Plugin in
-`$HMT_ROOT/data/<plugin>/` ab (vom Server angelegt, SDK-Benutzer, 0700); der Plugin-Ordner selbst ist schreibgeschützt. Der Server läuft
-als anderer Benutzer und kann Geheimnisse nach dem Speichern nicht mehr lesen, gibt sie also nie über eine API heraus.
-Die Befehle bleiben kurz und ohne Skriptdateien: Die Firmware begrenzt SDK-Befehlszeilen (~430 Zeichen) und führt nur
-signierte Skriptdateien aus (UEP). Alle Aufrufe tragen
+(0600, SDK-Benutzer, bei jedem Start neu). Eigene Daten legt ein Plugin in `$HMT_ROOT/data/<plugin>/` ab (vom Server
+angelegt, SDK-Benutzer, 0700); der Plugin-Ordner selbst ist schreibgeschützt. Die Befehle bleiben kurz und ohne
+Skriptdateien: Die Firmware begrenzt SDK-Befehlszeilen (~430 Zeichen) und führt nur signierte Skriptdateien aus (UEP).
+
+**Secret-Broker:** Geheimnisse (z. B. HA-Token, go2rtc-Passwort) liegen ausschließlich im privaten Speicher des
+Servers (`/opt/usr/home/owner/apps_rw/Ht6RtLocal/data/hmt/secrets.json`, Benutzer `owner`, 0600; der SDK-Benutzer der
+Plugins kann ihn nicht lesen). Ein Plugin legt eigene, im Manifest deklarierte Geheimnisse an
+(`POST /hmt/v1/secrets/<name>`) und liest eigene oder per `uses_secrets` (`"<abhängigkeit>/<name>"`) freigegebene
+(`GET /hmt/v1/secrets/<besitzer>/<name>`); der Wert lebt nur im Speicher des Plugins. Jeder Zugriff wird ohne Wert
+protokolliert (`GET /plugins/audit`), Änderungen gehen als `secrets.changed` an alle Berechtigten (Rotation). Grenze:
+Alle Plugins laufen als derselbe SDK-Benutzer; echte Trennung zwischen Plugins bräuchte eigene Benutzer (nur mit Root).
+Schutz vor fremden Plugins bietet die Signaturpflicht.
+
+Alle Aufrufe tragen
 `Authorization: Bearer <Prozess-Token>`; ein Token gilt nur für sein Plugin.
 
 | Methode | Pfad | Zweck |
@@ -112,6 +122,7 @@ Kern-Token erlaubt, Plugin-Routen umgekehrt nicht. Befehle (einschließlich Zuga
 | POST | `/plugins/<id>/enable` / `disable` | aktivieren/deaktivieren (Autostart) |
 | GET/POST | `/plugins/<id>/settings` | Einstellungen lesen/setzen (fehlende Felder bleiben) |
 | POST | `/plugins/<id>/secrets` | Geheimnis setzen (wird nie zurückgegeben) |
+| GET | `/plugins/audit` | Zugriffe auf Geheimnisse (Zeit, Plugin, Name, Ergebnis; ohne Werte) |
 | POST | `/plugins/<id>/actions/<name>` | deklarierte Aktion auslösen (als Ereignis an das Plugin) |
 | POST | `/overlay/state|card|panel` | Overlay-Test mit denselben Prüfungen wie für Plugins |
 

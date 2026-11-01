@@ -26,7 +26,8 @@ var pluginKey=null;try{pluginKey=crypto.createPublicKey(fs.readFileSync(path.joi
 // Overlay core (server-owned process): staged from the payload into the SDK area whenever its files changed.
 var overlayDir='/home/owner/share/tmp/sdk_tools/hmt/core/overlay';
 try{fs.mkdirSync(overlayDir,{recursive:true,mode:0o777});['OverlayCore.dll','OverlayCore.deps.json','OverlayCore.runtimeconfig.json'].forEach(function(n){var src=path.join(__dirname,'../payload',n),dst=path.join(overlayDir,n);var data=fs.readFileSync(src);var same=false;try{same=fs.readFileSync(dst).equals(data);}catch(e){}if(!same)fs.writeFileSync(dst,data,{mode:0o644});});}catch(e){}
-var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',publicKey:pluginKey,runSDK:runSDK,installApp:installApp,launchApp:launchApp,beforeStart:async function(id){if(id==='ambilight')await capture.handOver();if(id==='voice')await voice.handOver();},core:fs.existsSync(path.join(overlayDir,'OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60}]:[]});
+// Secret broker store: the helper's private data area (owner, 0600), not readable by the SDK user plugins run as.
+var plugins=require('./plugins.js')({dir:'/home/owner/share/tmp/sdk_tools/hmt',secretFile:'/opt/usr/home/owner/apps_rw/Ht6RtLocal/data/hmt/secrets.json',publicKey:pluginKey,runSDK:runSDK,installApp:installApp,launchApp:launchApp,beforeStart:async function(id){if(id==='ambilight')await capture.handOver();if(id==='voice')await voice.handOver();},core:fs.existsSync(path.join(overlayDir,'OverlayCore.dll'))?[{id:'overlay',dir:overlayDir,run:['dotnet','OverlayCore.dll'],heartbeat:60}]:[]});
 plugins.autoStart(5000);
 capture.setManaged(function(){return plugins.enabled('ambilight');});
 voice.setManaged(function(){return plugins.enabled('voice');});
