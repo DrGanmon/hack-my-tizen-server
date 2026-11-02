@@ -10,11 +10,11 @@
   "hdr_profile": "pq",
   "hdr_automatic": false,
   "signing": {
-    "author": ".private/signing/author.p12",
-    "author_password_file": ".private/signing/author-password.txt",
-    "helper_distributor": ".private/signing/samsung-partner-distributor.p12",
-    "helper_distributor_password_file": ".private/signing/samsung-partner-password.txt",
-    "ui_distributor": ".private/signing/ui-distributor.p12",
-    "ui_distributor_password_file": ".private/signing/ui-distributor-password.txt"
+    "author": "private/signing/author.p12",
+    "author_password_file": "private/signing/author-password.txt",
+    "helper_distributor": "private/signing/samsung-partner-distributor.p12",
+    "helper_distributor_password_file": "private/signing/samsung-partner-password.txt",
+    "ui_distributor": "private/signing/ui-distributor.p12",
+    "ui_distributor_password_file": "private/signing/ui-distributor-password.txt"
   }
 }
