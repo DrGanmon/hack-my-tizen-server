@@ -112,3 +112,9 @@ dort laufen keine eigenen Prozesse.
   (u. a. Debloat-Befehle).
 - **samsung-tv-root** (<https://github.com/chris-ritsen/samsung-tv-root>, Unlicense, `licenses/ROOT-UNLICENSE`):
   optionale Root-Payload und Root-Agent-Protokoll.
+
+## Lizenz
+
+**GPL-3.0** (`LICENSE`), weil die UI-App aus HyperTizen (GPL-3.0) stammt. Die Teile aus Vetro (MIT) und
+samsung-tv-root (Unlicense) behalten ihre Lizenzen (`licenses/`). Das eingebundene hmt-sdk steht unter MIT, sein
+Lizenztext liegt im WGT als `LICENSE-hmt-sdk`.

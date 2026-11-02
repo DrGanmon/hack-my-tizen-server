@@ -20,7 +20,7 @@ def main():
   run([dotnet(),'build',ROOT/project,'-c','Release','-o',out,'--disable-build-servers','-p:RestoreConfigFile='+str(NUGET_CONFIG)],env,'build-'+name+'.log')
   for p in out.iterdir():
    if p.suffix=='.dll' or p.name.endswith(('.deps.json','.runtimeconfig.json')):shutil.copy2(p,payload/p.name)
- for source,target in [('LICENSE','LICENSE'),('licenses/VETRO-LICENSE','VETRO-LICENSE'),('licenses/ROOT-UNLICENSE','ROOT-UNLICENSE')]:shutil.copy2(ROOT/source,stage/'helper'/target)
+ for source,target in [('LICENSE','LICENSE'),('licenses/VETRO-LICENSE','VETRO-LICENSE'),('licenses/ROOT-UNLICENSE','ROOT-UNLICENSE'),('sdk/LICENSE','LICENSE-hmt-sdk')]:shutil.copy2(ROOT/source,stage/'helper'/target)
  shutil.copy2(ROOT/'LICENSE',stage/'ui/LICENSE')
  (stage/'helper/service/control-token.txt').write_text(secret('control-token.txt'))
  (stage/'helper/service/capture-token.txt').write_text(secret('capture-token.txt'))
