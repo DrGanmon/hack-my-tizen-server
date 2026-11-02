@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the real SDK shell wrapper twice; Node generates the request, Python runs the fixture shell."""
-import pathlib,tempfile,subprocess,time
-ROOT=pathlib.Path(__file__).resolve().parent.parent
-with tempfile.TemporaryDirectory(dir=ROOT/'.local',prefix='sdk-fixture-') as job:
+import pathlib,tempfile,subprocess,time,sys
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'sdk/tools'))
+from common import ROOT,LOCAL
+with tempfile.TemporaryDirectory(dir=LOCAL,prefix='sdk-fixture-') as job:
  p=subprocess.Popen(['node','tests/helper-output.test.cjs',job],cwd=ROOT)
  try:
   deadline=time.monotonic()+15;script=pathlib.Path(job)/'job.sh'

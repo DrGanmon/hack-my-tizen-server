@@ -1,5 +1,5 @@
 const fs=require('fs'),vm=require('vm'),path=require('path'),assert=require('assert');
-const temp=fs.mkdtempSync(path.join(process.cwd(),'.local/test-output-'));
+const temp=fs.mkdtempSync(path.join(require('../sdk/tools/workspace.cjs').local,'test-output-'));
 let source=fs.readFileSync('src/helper/service/main.js','utf8');
 source=source.slice(source.indexOf('function runSDK('),source.indexOf('\nfunction reply')).replace('/home/owner/share/tmp/sdk_tools/',temp+'/');
 let closed=false;

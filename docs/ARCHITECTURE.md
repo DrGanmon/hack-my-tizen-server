@@ -45,7 +45,7 @@ signed = {"plugin": <plugin.json>, "files": [{"path": "bin/x.dll", "size": n, "s
 Geprüft werden: Magic, Längen, Signatur, Manifest-Schema, Pfade (relativ, ohne `..`, erlaubte Zeichen), Größe
 (Datei ≤ 32 MB, Paket ≤ 64 MB) und jede Prüfsumme. Erst danach wird nach
 `/home/owner/share/tmp/sdk_tools/hmt/plugins/<id>/` geschrieben (vorherige Version wird ersetzt).
-Gebaut und signiert werden Pakete mit `tools/build_plugin.py`; der private Schlüssel liegt unter `.private/signing/`.
+Gebaut und signiert werden Pakete mit `sdk/tools/build_plugin.py`; der private Schlüssel liegt unter `private/signing/`.
 
 ## Manifest (`plugin.json`)
 
@@ -117,7 +117,7 @@ Einstellungsseite des Plugins (`{"sections":[{"title","fields":[Einstellungs- od
 die Werte prüft der Server weiter gegen das signierte Manifest-Schema. Optional `choices` (`{"<einstellung>":[{"value","label"}]}`), z. B. die Pipelines des verbundenen Home Assistant, erscheinen als Auswahlliste. `webhook` ist eine lokale Adresse
 (`http://127.0.0.1:<port>/<pfad>`), an die der Server Ereignisse (z. B. `settings.changed`, `secrets.changed`, `action`)
 mit `Authorization: Bearer <Prozess-Token>` schickt; ohne Webhook holt das Plugin sie per Long-Poll. Gemeinsame
-Client-Klasse für C#-Plugins: `src/plugins/common/HmtClient.cs`.
+Client-Klasse für C#-Plugins: `sdk/client/HmtClient.cs`.
 
 ## Weboberfläche
 

@@ -5,14 +5,15 @@ Stages only the three probe files, starts the overlay in the background, waits, 
 the staged files. No microphone, no app launch, no volume change. Run only with the user's approval.
 """
 import json,time,hashlib,sys
-from common import ROOT
-from tv import api,upload
+import sys as _sys,pathlib as _pathlib;_sys.path.insert(0,str(_pathlib.Path(__file__).resolve().parents[1]/'sdk/tools'))
+from common import ROOT,PRIVATE,LOCAL
+from tvapi import api,upload
 R='/home/owner/share/tmp/sdk_tools/';NAMES=['OverlayProbe.dll','OverlayProbe.runtimeconfig.json','OverlayProbe.deps.json']
 def main():
  mode='--states' if '--states' in sys.argv else '--logo'
- d=ROOT/'.private/backups'/time.strftime('overlay-logo-%Y%m%d-%H%M%S');d.mkdir(parents=True)
+ d=PRIVATE/'backups'/time.strftime('overlay-logo-%Y%m%d-%H%M%S');d.mkdir(parents=True)
  st=api('capture/status');(d/'before.json').write_text(json.dumps(st));print('CAPTURE before pid',st['pid'],'connected',st['connected'])
- out=ROOT/'.local/build/overlay'
+ out=LOCAL/'build/overlay'
  for n in NAMES:
   r=upload(out/n)
   if r.get('sha256')!=hashlib.sha256((out/n).read_bytes()).hexdigest():raise RuntimeError('upload not confirmed '+n)

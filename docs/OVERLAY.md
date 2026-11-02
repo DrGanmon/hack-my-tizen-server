@@ -16,7 +16,7 @@ Vor jedem Lauf zwingend AGENTS.md beachten: aktuelle Quelle/App und Wiedergabezu
 
 Mit dem lokalen .NET-SDK und privaten Offline-Paketen das Diagnoseprojekt als netcoreapp3.1 bauen. DLL, deps.json und runtimeconfig.json über den vorhandenen authentifizierten Staging-Endpunkt übertragen und nach ausdrücklicher Zustimmung mit dem bestehenden SDK-Zugang starten. Keine dauerhafte Installation. Keine erweiterte Berechtigung vorweg anfordern: der bestätigte Lauf funktionierte ohne Root.
 
-Der Prozess muss `OVERLAY_SHOWN`, `OVERLAY_CLOSED` und Exitcode 0 melden; anschließend Sichtbarkeit und laufende Wiedergabe vom Nutzer bestätigen lassen. Falls die Wiedergabe verdrängt wurde, die vereinbarte Quelle/App wiederherstellen. Danach nur die eigenen Diagnose-Artefakte entfernen. Die privaten Vorher-/Nachher-Statusdaten und Testprotokolle bleiben unter `.private/backups/overlay-preflight-*/` und werden nicht committed.
+Der Prozess muss `OVERLAY_SHOWN`, `OVERLAY_CLOSED` und Exitcode 0 melden; anschließend Sichtbarkeit und laufende Wiedergabe vom Nutzer bestätigen lassen. Falls die Wiedergabe verdrängt wurde, die vereinbarte Quelle/App wiederherstellen. Danach nur die eigenen Diagnose-Artefakte entfernen. Die privaten Vorher-/Nachher-Statusdaten und Testprotokolle bleiben unter `private/backups/overlay-preflight-*/` und werden nicht committed.
 
 ## Animiertes Assistenten-Symbol ohne Kasten (vorbereitet, 31.10.2026)
 
@@ -24,7 +24,7 @@ Der Prozess muss `OVERLAY_SHOWN`, `OVERLAY_CLOSED` und Exitcode 0 melden; anschl
 
 ## Status-Symbole für den Assistenten (vorbereitet)
 
-`src/diagnostics/overlay/AssistantIcon.cs` ist eine eigenständige Klasse (eigene Evas-Imports) für Overlays: HA-ähnliches Haus mit zustandsabhängiger Farbe und Animation, ohne Text. Zustände: **Zuhören** (HA-Blau, Wellen nach außen), **Denken** (Violett, umlaufende Punkte), **Antworten** (Grün, Pegelbalken links neben dem Haus), **Fehler** (Rot, „!“ statt Schaltkreis, langsames Blinken), sowie verborgen. `Set(state, now)` schaltet um, `Tick(now)` animiert (etwa 30-mal je Sekunde aus einem Ecore-Timer). Demo: `OverlayProbe.dll --states` zeigt die vier Zustände je 3 s (12 s, Watchdog 16 s); `tools/show_logo.py --states` überträgt, startet einmal und räumt auf. Lokal gebaut; auf dem TV noch nicht gezeigt.
+`sdk/overlay/AssistantIcon.cs` ist eine eigenständige Klasse (eigene Evas-Imports) für Overlays: HA-ähnliches Haus mit zustandsabhängiger Farbe und Animation, ohne Text. Zustände: **Zuhören** (HA-Blau, Wellen nach außen), **Denken** (Violett, umlaufende Punkte), **Antworten** (Grün, Pegelbalken links neben dem Haus), **Fehler** (Rot, „!“ statt Schaltkreis, langsames Blinken), sowie verborgen. `Set(state, now)` schaltet um, `Tick(now)` animiert (etwa 30-mal je Sekunde aus einem Ecore-Timer). Demo: `OverlayProbe.dll --states` zeigt die vier Zustände je 3 s (12 s, Watchdog 16 s); `tools/show_logo.py --states` überträgt, startet einmal und räumt auf. Lokal gebaut; auf dem TV noch nicht gezeigt.
 
 ## Benachrichtigungen und Klingel (1.11.2026)
 

@@ -1,7 +1,7 @@
 // /capture/* compatibility for the HyperTizen UI app and tools: served by the ambilight plugin.
 const fs=require('fs'),path=require('path'),assert=require('assert');
 const compat=require('../src/helper/service/capture-compat.js');
-const dir=fs.mkdtempSync(path.join(process.cwd(),'.local/capture-compat-'));const statusFile=path.join(dir,'status.json');
+const dir=fs.mkdtempSync(path.join(require('../sdk/tools/workspace.cjs').local,'capture-compat-'));const statusFile=path.join(dir,'status.json');
 let enabled=true,settings={hyperhdr_url:'ws://192.168.1.20:8090',hdr_automatic:true,hdr_enabled:false,hdr_profile:'pq'};const calls=[];
 const plugins={list:()=>[{id:'ambilight',version:'1.1.1',enabled,processes:[{name:'runner',running:true}]}],getSettings:()=>settings,
  setSettings:(id,c)=>{calls.push(['set',c]);settings={...settings,...c};return settings;},enable:async(id,on)=>{calls.push(['enable',on]);enabled=on;}};

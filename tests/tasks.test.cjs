@@ -1,6 +1,6 @@
 // Task manager: own processes incl. children of recorded PIDs, CPU share with the measured tick rate, program only.
 const fs=require('fs'),path=require('path'),assert=require('assert');
-const root=fs.mkdtempSync(path.join(process.cwd(),'.local/tasks-test-'));let t=0;
+const root=fs.mkdtempSync(path.join(require('../sdk/tools/workspace.cjs').local,'tasks-test-'));let t=0;
 function proc(pid,comm,ppid,ticks,cmd){fs.mkdirSync(path.join(root,String(pid)),{recursive:true});fs.writeFileSync(path.join(root,String(pid),'stat'),pid+' ('+comm+') S '+ppid+' 0 0 0 0 0 0 0 0 0 '+ticks+' 0 0 0 0 0 3 0 100 0 2560');fs.writeFileSync(path.join(root,String(pid),'cmdline'),cmd.join('\0'));}
 function system(busy){fs.writeFileSync(path.join(root,'stat'),'cpu '+(1000+busy)+' 0 0 '+(9000-busy)+' 0 0 0\ncpu0 1 0 0 1 0 0 0\ncpu1 1 0 0 1 0 0 0\ncpu2 1\ncpu3 1\n');fs.writeFileSync(path.join(root,'uptime'),'100.0 50.0');fs.writeFileSync(path.join(root,'meminfo'),'MemTotal: 1851392 kB\nMemAvailable: 520192 kB\nSwapTotal: 925696 kB\nSwapFree: 115712 kB\n');fs.writeFileSync(path.join(root,'loadavg'),'15.5 16.0 16.2 1/380 999');}
 const tasks=require('../src/helper/service/tasks.js')({procRoot:root,now:()=>t,own:()=>[{pid:10,owner:'plugin:ambilight',label:'ambilight/runner'}]});

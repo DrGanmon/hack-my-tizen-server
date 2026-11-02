@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-import argparse,json,base64,time,urllib.request,urllib.error,http.client,shlex,os
-from common import ROOT,settings,secret,redact
+import argparse,json,time,http.client,shlex,os
+import sys as _sys,pathlib as _pathlib;_sys.path.insert(0,str(_pathlib.Path(__file__).resolve().parents[1]/'sdk/tools'))
+from common import settings,redact,DIST
+from tvapi import api,upload
 os.umask(0o077)
-def api(action,data=None,method=None):
- cfg=settings();q=urllib.request.Request('http://'+cfg['tv_ip']+':8097/'+action,headers={'Authorization':'Bearer '+secret('control-token.txt'),'Content-Type':'application/json'},data=json.dumps(data).encode() if data is not None else None,method=method or ('GET' if action.endswith('status') else 'POST'))
- try:
-  with urllib.request.urlopen(q,timeout=60) as r:return json.load(r)
- except urllib.error.HTTPError as e:raise RuntimeError(redact(e.read().decode())) from None
-def upload(path):return api('stage',{'name':path.name,'data':base64.b64encode(path.read_bytes()).decode()})
 def configure():
  cfg=settings();mode=int(cfg['capture_mode']);fps=int(cfg['capture_fps']);w=int(cfg['capture_width']);h=int(cfg['capture_height'])
  if mode not in range(5) or not 5<=fps<=60 or not 64<=w<=960 or not 36<=h<=540:raise ValueError('Ungültiges Capture-Profil')
@@ -23,7 +19,7 @@ def configure():
  return api('capture/start') if cfg['capture_enabled'] else api('capture/status')
 def update(helper=True,ui=True):
  if helper:
-  upload(ROOT/'dist/HyperTizen-Starthelfer.wgt')
+  upload(DIST/'HyperTizen-Starthelfer.wgt')
   try:r=api('install-helper-update')
   except (http.client.RemoteDisconnected,ConnectionResetError):r=None
   if r is not None and 'install completed' not in r.get('output',''):raise RuntimeError('Helper-Installation nicht bestätigt')
@@ -34,12 +30,12 @@ def update(helper=True,ui=True):
     if time.monotonic()>deadline:raise
     time.sleep(2)
  if ui:
-  upload(ROOT/'dist/HyperTizen-Tizen6-UI.wgt');r=api('install-ui-update')
+  upload(DIST/'HyperTizen-Tizen6-UI.wgt');r=api('install-ui-update')
   if 'install completed' not in r.get('output',''):raise RuntimeError('UI-Installation nicht bestätigt')
  return configure()
 def update_helper():
  # Helper only: no UI install and no capture profile change; the helper restarts and resumes capture itself.
- before=api('capture/status');upload(ROOT/'dist/HyperTizen-Starthelfer.wgt')
+ before=api('capture/status');upload(DIST/'HyperTizen-Starthelfer.wgt')
  try:r=api('install-helper-update')
  except (http.client.RemoteDisconnected,ConnectionResetError):r=None
  if r is not None and 'install completed' not in r.get('output',''):raise RuntimeError('Helper-Installation nicht bestätigt')

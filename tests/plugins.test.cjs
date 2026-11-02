@@ -1,7 +1,7 @@
 // hack-my-tizen plugin core: packages, signatures, manifests, settings, secrets, runtime and admin API, supervisor.
 const fs=require('fs'),path=require('path'),assert=require('assert'),crypto=require('crypto'),{execSync,execFileSync}=require('child_process');
 const core=require('../src/helper/service/plugins.js');
-const dir=fs.mkdtempSync(path.join(process.cwd(),'.local/plugins-test-'));
+const dir=fs.mkdtempSync(path.join(require('../sdk/tools/workspace.cjs').local,'plugins-test-'));
 const keys=crypto.generateKeyPairSync('ed25519'),other=crypto.generateKeyPairSync('ed25519');
 function pack(plugin,files,key,tamper){
  const list=files.map(f=>({path:f.path,size:f.data.length,sha256:crypto.createHash('sha256').update(f.data).digest('hex'),mode:f.mode||'0644'}));
@@ -28,7 +28,7 @@ const p=core({dir,publicKey:keys.publicKey,runSDK,now:()=>clock});
  // Python builder produces packages the server accepts (same format and signature).
  const src=path.join(dir,'src');fs.mkdirSync(path.join(src,'bin'),{recursive:true});fs.writeFileSync(path.join(src,'plugin.json'),JSON.stringify(demo));for(const f of files){fs.mkdirSync(path.dirname(path.join(src,f.path)),{recursive:true});fs.writeFileSync(path.join(src,f.path),f.data);}
  fs.writeFileSync(path.join(dir,'key.pem'),keys.privateKey.export({type:'pkcs8',format:'pem'}));
- execFileSync('python3',['tools/build_plugin.py',src,'-o',path.join(dir,'demo.hmtp'),'--key',path.join(dir,'key.pem')],{encoding:'utf8'});
+ execFileSync('python3',['sdk/tools/build_plugin.py',src,'-o',path.join(dir,'demo.hmtp'),'--key',path.join(dir,'key.pem')],{encoding:'utf8'});
  const built=core.parsePackage(fs.readFileSync(path.join(dir,'demo.hmtp')),keys.publicKey);assert.equal(built.files.find(f=>f.path==='bin/run.sh').mode,'0755');
  // Install, list, settings.
  const inst=await p.admin({method:'POST'},'/plugins/install',fs.readFileSync(path.join(dir,'demo.hmtp')));assert.deepEqual([inst.id,inst.enabled],['demo',false]);
