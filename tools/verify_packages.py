@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-import base64,json,hashlib,subprocess,ssl,zipfile,xml.etree.ElementTree as ET
+import base64,json,hashlib,zipfile,xml.etree.ElementTree as ET
 import sys as _sys,pathlib as _pathlib;_sys.path.insert(0,str(_pathlib.Path(__file__).resolve().parents[1]/'sdk/tools'))
-from common import settings,secret,DIST,WORKSPACE
+from common import settings,secret,DIST
+from signing import public_certificate
 NS={'ds':'http://www.w3.org/2000/09/xmldsig#'}
-def public_certificate(path,password):
- r=subprocess.run(['openssl','pkcs12','-in',str(WORKSPACE/path),'-passin','file:'+str(WORKSPACE/password),'-clcerts','-nokeys'],capture_output=True,text=True)
- if r.returncode:r=subprocess.run(['openssl','pkcs12','-legacy','-in',str(WORKSPACE/path),'-passin','file:'+str(WORKSPACE/password),'-clcerts','-nokeys'],capture_output=True,text=True)
- if r.returncode:raise RuntimeError('Zertifikat lässt sich nicht lesen; keine Kennwortausgabe')
- p=r.stdout.index('-----BEGIN CERTIFICATE-----');return ssl.PEM_cert_to_DER_cert(r.stdout[p:])
 def main():
  all_settings=settings();cfg=all_settings['signing'];author=public_certificate(cfg['author'],cfg['author_password_file'])
  for name,file in [('helper','HyperTizen-Starthelfer.wgt'),('ui','HyperTizen-Tizen6-UI.wgt')]:
